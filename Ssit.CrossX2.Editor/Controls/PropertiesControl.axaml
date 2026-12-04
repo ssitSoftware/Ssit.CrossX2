@@ -50,7 +50,7 @@
                 <DataTemplate x:DataType="parameters:ParameterColorModel" x:Key="ParameterColorModel">
                     <StackPanel Orientation="Horizontal" Spacing="10" Margin="10,10,25,10">
                         <Label Content="{Binding Name}" VerticalAlignment="Center" />
-                        <colorpicker:ColorButton
+                        <controls:SafeColorButton
                             Color="{Binding Value, Converter={StaticResource RgbaColorConverter}, Mode=TwoWay}" />
                     </StackPanel>
                 </DataTemplate>
