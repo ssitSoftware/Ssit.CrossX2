@@ -136,13 +136,6 @@ internal class RenderHost : IRenderHost
             scaleWidth = MathF.Min(scaleWidth, maxScale);
             scaleHeight = MathF.Min(scaleHeight, maxScale);
         }
-
-        if (_pixelScaler)
-        {
-            // xBR needs one texel per art pixel: render at the design size and let the scaler do all the upscaling.
-            scaleWidth = 1;
-            scaleHeight = 1;
-        }
         
         int scale = 1;
         Vector2 size = Vector2.One;
