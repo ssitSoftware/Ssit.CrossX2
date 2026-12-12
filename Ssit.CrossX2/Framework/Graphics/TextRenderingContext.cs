@@ -109,9 +109,30 @@ public class TextRenderingContext
     }
 
     /// <summary>
+    /// Tolerance for float noise when a width is rounded up (e.g. 58.00001 stays 58, not 59).
+    /// </summary>
+    private const float RoundUpTolerance = 0.01f;
+
+    /// <summary>
     /// Width in screen pixels at the <paramref name="scale"/>, rounded up to a whole pixel.
     /// </summary>
     public float GetPixelWidth(float scale) => MathF.Ceiling(Width * scale);
+
+    /// <summary>
+    /// Wrapping width in font units for an available width of <paramref name="pixelWidth"/> screen pixels drawn at the
+    /// <paramref name="scale"/> - always rounded up (never down), so text measured with <see cref="GetPixelWidth"/>
+    /// fits back into the size it asked for and doesn't wrap.
+    /// </summary>
+    public static int GetWrapWidth(float pixelWidth, float scale)
+    {
+        if (pixelWidth <= 0 || scale <= 0) return 0;
+        return RoundUpWidth(pixelWidth / scale);
+    }
+
+    /// <summary>
+    /// A width in font units rounded up to a whole unit (with a small tolerance for float noise).
+    /// </summary>
+    public static int RoundUpWidth(float width) => width <= 0 ? 0 : (int)MathF.Ceiling(width - RoundUpTolerance);
 
     /// <summary>
     /// Height in screen pixels at the <paramref name="scale"/> - exactly as the lines are drawn: every line moves by

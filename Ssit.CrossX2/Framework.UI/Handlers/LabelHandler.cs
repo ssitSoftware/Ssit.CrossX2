@@ -45,7 +45,7 @@ public class LabelHandler<TLabel> : TextBaseHandler<TLabel> where TLabel: Label
         var oldHeight = TextRenderingContext.Height * TextScale;
         
         var font = GetFont();
-        font.CalculateText(AttachedView.Text, AttachedView.TextSpacing ?? TextSpacing.Normal, 0, TextRenderingContext);
+        font.CalculateText(AttachedView.Text, AttachedView.TextSpacing ?? TextSpacing.Normal, AttachedView.LineSpacing ?? 0, TextRenderingContext);
 
         var newWidth = TextRenderingContext.Width * TextScale;
         var newHeight = TextRenderingContext.Height * TextScale;

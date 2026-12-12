@@ -86,7 +86,8 @@ public class MarkdownViewHandler<TMarkdownView> : BackgroundHandler<TMarkdownVie
         if (_totalHeight > 0)
         {
             var (padT, padB) = GetVerticalPadding();
-            height = new Length(pixels: _totalHeight + padT + padB);
+            // Whole pixels, rounded up - the last line is never cut off.
+            height = new Length(pixels: MathF.Ceiling(_totalHeight) + padT + padB);
         }
         else
         {

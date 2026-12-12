@@ -1,7 +1,8 @@
 namespace Ssit.CrossX2.Framework.Graphics.Effects;
 
 /// <summary>
-/// Colour grading applied by the sharp scale effect (the final upscale when CRT simulation is off).
+/// Colour grading applied by the sharp scale effect (the final upscale when CRT simulation is off),
+/// and by the pixel scaler when <see cref="RenderHostFlags.EnablePixelScaler"/> replaces it.
 /// Same maths as the colour grading in the CRT simulation, so the two can be matched.
 /// Register an instance in the IoC container to set it; defaults leave colours unchanged.
 /// </summary>

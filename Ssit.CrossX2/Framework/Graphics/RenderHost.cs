@@ -19,12 +19,14 @@ internal class RenderHost : IRenderHost
     private ICrtSimEffect _crtSimEffect;
     private IGlowEffect _glowEffect;
     private ISharpScaleEffect _sharpScaleEffect;
+    private IPixelScalerEffect _pixelScalerEffect;
     
     private Size _minMaxScale = Size.Zero;
     private float? _minAspect;
     private float? _maxAspect;
     private bool _pixelPerfect;
     private bool _crtSimulation;
+    private bool _pixelScaler;
     private readonly IRenderHostParameters _parameters;
     private readonly IRenderer _renderer;
     private readonly IIoCContainer _container;
@@ -73,8 +75,15 @@ internal class RenderHost : IRenderHost
                _minMaxScale.Width != _parameters.MinScale || _minMaxScale.Height != _parameters.MaxScale
                || _minAspect != _parameters.MinAspect || _maxAspect != _parameters.MaxAspect
                || _pixelPerfect != ((_parameters.Flags & RenderHostFlags.PixelPerfect) != 0)
-               || _crtSimulation != ((_parameters.Flags & RenderHostFlags.EnableCrtSimulation) != 0);
+               || _crtSimulation != ((_parameters.Flags & RenderHostFlags.EnableCrtSimulation) != 0)
+               || _pixelScaler != IsPixelScalerEnabled;
     }
+
+    /// <summary>
+    /// The pixel scaler replaces the final upscale, so it is not used when the CRT simulation does that.
+    /// </summary>
+    private bool IsPixelScalerEnabled =>
+        (_parameters.Flags & (RenderHostFlags.EnablePixelScaler | RenderHostFlags.EnableCrtSimulation)) == RenderHostFlags.EnablePixelScaler;
 
     public void Resize(Size? targetSize = null)
     {
@@ -84,6 +93,7 @@ internal class RenderHost : IRenderHost
         _maxAspect = _parameters.MaxAspect;
         _pixelPerfect = (_parameters.Flags & RenderHostFlags.PixelPerfect) != 0;
         _crtSimulation = (_parameters.Flags & RenderHostFlags.EnableCrtSimulation) != 0;
+        _pixelScaler = IsPixelScalerEnabled;
 
         var aspect = _targetSize.Width / (float)_targetSize.Height;
         var fitSize = _targetSize.ToVector();
@@ -125,6 +135,13 @@ internal class RenderHost : IRenderHost
             var maxScale = Math.Min(1920 / _parameters.DesignSize.Width, 1920 / _parameters.DesignSize.Height);
             scaleWidth = MathF.Min(scaleWidth, maxScale);
             scaleHeight = MathF.Min(scaleHeight, maxScale);
+        }
+
+        if (_pixelScaler)
+        {
+            // xBR needs one texel per art pixel: render at the design size and let the scaler do all the upscaling.
+            scaleWidth = 1;
+            scaleHeight = 1;
         }
         
         int scale = 1;
@@ -290,7 +307,13 @@ internal class RenderHost : IRenderHost
         var pos = _renderer.TargetSize.ToVector() / 2f - sourceTexture.Size.ToVector() * scale / 2f;
         var renderArea = new RectangleF(pos, sourceTexture.Size.ToVector() * scale);
         
-        if (scale > 1f && (_parameters.Flags & RenderHostFlags.PixelPerfect) == 0)
+        if (scale > 1f && _pixelScaler)
+        {
+            // Created on first use, like the other effects. With PixelPerfect the scale is already an integer.
+            _pixelScalerEffect ??= _container.IoCConstruct<IPixelScalerEffect>();
+            _pixelScalerEffect.Render(sourceTexture, renderArea);
+        }
+        else if (scale > 1f && (_parameters.Flags & RenderHostFlags.PixelPerfect) == 0)
         {
             // Non-integer upscale of the pixel-art scene: keep pixels crisp without uneven widths.
             _sharpScaleEffect ??= _container.IoCConstruct<ISharpScaleEffect>();
@@ -327,6 +350,9 @@ internal class RenderHost : IRenderHost
 
         _sharpScaleEffect?.Dispose();
         _sharpScaleEffect = null;
+
+        _pixelScalerEffect?.Dispose();
+        _pixelScalerEffect = null;
 
         _renderTarget?.Dispose();
         _glowRenderIntermediateTarget?.Dispose();

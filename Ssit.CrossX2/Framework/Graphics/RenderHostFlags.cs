@@ -29,6 +29,11 @@ public enum RenderHostFlags
     /// <summary>
     /// Apply the CRT monitor simulation effect when presenting.
     /// </summary>
-    EnableCrtSimulation = 32
-    
+    EnableCrtSimulation = 32,
+    /// <summary>
+    /// Upscale the frame to the window with the xBR pixel-art scaler (as in pixel-scaler / xBRjs), which smooths
+    /// diagonal edges of the art. The scene is rendered at the design size (scale 1), so the scaler sees one texel
+    /// per art pixel. Settings in <see cref="Effects.PixelScalerEffectParameters"/>. Ignored with CRT simulation.
+    /// </summary>
+    EnablePixelScaler = 64
 }

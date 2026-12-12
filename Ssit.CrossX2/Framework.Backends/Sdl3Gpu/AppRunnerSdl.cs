@@ -60,6 +60,7 @@ internal static class AppRunnerSdl
             .WithImplementation<ICrtSimEffect, CrtSimEffect>()
             .WithImplementation<IGlowEffect, GlowEffect>()
             .WithImplementation<ISharpScaleEffect, SharpScaleEffect>()
+            .WithImplementation<IPixelScalerEffect, PixelScalerEffect>()
             .WithImplementation<IRenderTarget, SdlGpuRenderTarget>()
             .WithImplementation<IVertexBuffer, SdlGpuVertexBuffer>()
             .WithImplementation<ISoundEffect, SdlSoundEffectImpl>()
@@ -408,7 +409,7 @@ internal static class AppRunnerSdl
 
             try
             {
-                if (Render(component, renderHost, sdlRenderer, skipDraw: isFirstFrame))
+                if (Render(component, renderHost, sdlRenderer, actionScheduler, skipDraw: isFirstFrame))
                 {
                     isFirstFrame = false;
                 }
@@ -479,7 +480,7 @@ internal static class AppRunnerSdl
     }
 
     /// <returns>True when a swapchain frame was presented.</returns>
-    private static unsafe bool Render(IAppComponent component, RenderHost renderHost, SdlGpuRenderer sdlGpuRenderer, bool skipDraw = false)
+    private static unsafe bool Render(IAppComponent component, RenderHost renderHost, SdlGpuRenderer sdlGpuRenderer, IActionScheduler actionScheduler, bool skipDraw = false)
     {
         sdlGpuRenderer.SubmitCommandBuffer();
         sdlGpuRenderer.StateManager.Reset();
@@ -503,7 +504,9 @@ internal static class AppRunnerSdl
             sdlGpuRenderer.CurrentPass = RenderPass.Normal;
             if (renderHost.Begin())
             {
-                component.Resize();
+                // Begin() only schedules the render host's Resize. Queue the component's resize after it, so the
+                // component lays out with the new TargetSize / Scale and not the ones from before the change.
+                actionScheduler.Schedule(component.Resize);
             }
 
             if (skipDraw)

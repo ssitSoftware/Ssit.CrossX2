@@ -39,7 +39,7 @@ internal static class GlyphFontRenderer
             context = TempContext;
             CalculateText(font, text, spacing, lineSpacing, context);
         }
-        else if(!context.IsValid(text, font, spacing))
+        else if(!context.IsValid(text, font, spacing, lineSpacing: lineSpacing))
         {
             CalculateText(font, text, spacing, lineSpacing, context);
         }
@@ -65,9 +65,13 @@ internal static class GlyphFontRenderer
             throw new ArgumentNullException(nameof(context), "TextRenderingContext must be not null!");
         }
         
-        if (!context.IsValid(text, font, spacing, (int)target.Width))
+        // Target is in screen pixels, the glyph metrics are in font units - rounded up, so a text measured to this size
+        // (TextRenderingContext.GetPixelWidth) fits and doesn't wrap.
+        var wrapWidth = TextRenderingContext.GetWrapWidth(target.Width, scale);
+
+        if (!context.IsValid(text, font, spacing, wrapWidth, lineSpacing))
         {
-            CalculateMultilineText(font, text, target.Width, spacing, paragraphSpacing, lineSpacing, context);
+            CalculateMultilineText(font, text, wrapWidth, spacing, paragraphSpacing, lineSpacing, context);
         }
 
         var position = target.TopLeft;
@@ -109,7 +113,7 @@ internal static class GlyphFontRenderer
     {
         if (!context.IsValid(text, font, spacing, lineSpacing: lineSpacing))
         {
-            context.Update(text, font, spacing, targetWidth: lineSpacing);
+            context.Update(text, font, spacing, lineSpacing: lineSpacing);
             CalculateLines(font, text, spacing, lineSpacing, context);
         }
     }
@@ -117,13 +121,16 @@ internal static class GlyphFontRenderer
     public static void CalculateMultilineText(IGlyphFont font, TextSource text, float targetWidth,
         TextSpacing spacing, float paragraphSpacing, int lineSpacing, TextRenderingContext context)
     {
-        if (context.IsValid(text, font, spacing, (int)targetWidth))
+        // Rounded up - never down - so a width that was measured from this text still fits it.
+        var maxWidth = TextRenderingContext.RoundUpWidth(targetWidth);
+
+        if (context.IsValid(text, font, spacing, maxWidth, lineSpacing))
         {
             return;
         }
         
-        context.Update(text, font, spacing, targetWidth: (int)targetWidth, lineSpacing: lineSpacing);
-        CalculateWrapLines(font, text, spacing, paragraphSpacing, lineSpacing, context, (int)targetWidth);
+        context.Update(text, font, spacing, targetWidth: maxWidth, lineSpacing: lineSpacing);
+        CalculateWrapLines(font, text, spacing, paragraphSpacing, lineSpacing, context, maxWidth);
     }
 
     private static void CalculateWrapLines(IGlyphFont font, TextSource text, TextSpacing spacing, float paragraphSpacing, int lineSpacing, TextRenderingContext context, int maxWidth)
@@ -143,7 +150,8 @@ internal static class GlyphFontRenderer
             {
                 var width = MeasureWidth(font, new TextSource(text, start, idx - start), spacing);
 
-                if (width < maxWidth)
+                // A line exactly as wide as the target fits.
+                if (width <= maxWidth)
                 {
                     var line = GetLine(text, start, idx - start, font, spacing);
                     line.Spacing = newLineSpacing;
@@ -183,7 +191,7 @@ internal static class GlyphFontRenderer
             if (IsBreakingSpace(font, text[idx]))
             {
                 var width = MeasureWidth(font, new TextSource(text, start, idx - start), spacing);
-                if (width < maxWidth)
+                if (width <= maxWidth)
                 {
                     lastSmaller = idx;
                 }
