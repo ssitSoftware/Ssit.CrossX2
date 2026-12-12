@@ -29,40 +29,86 @@ public static class MapRenderer
     }
     private static readonly List<ObjectRenderInfo> GameObjects = new();
     
-    private static (Vector2 offset, RectangleF bounds) GetLayerRenderParameters(LayerDisplayElement mainLayer, LayerDisplayElement layer, Vector2 cameraLookAt, Size targetSize, int tileSize)
+    /// <param name="pixelScale">
+    /// Render target pixels per map pixel (the render host scale). Above 0 the main layer offset is snapped to the
+    /// render pixel grid and every other layer offset is derived from that snapped offset (and snapped too), so a
+    /// parallax layer only steps together with the main layer, never on a frame of its own. 0 = no snapping.
+    /// </param>
+    private static (Vector2 offset, RectangleF bounds) GetLayerRenderParameters(LayerDisplayElement mainLayer, LayerDisplayElement layer, Vector2 cameraLookAt, Size targetSize, int tileSize, float pixelScale)
     {
         var screenSizeNormalized = targetSize.ToVector() / tileSize;
+        var pixelsPerUnit = tileSize * pixelScale;
+
+        // The camera center goes to the pixel grid first and the half view size is a whole number of pixels, so the
+        // top-left corner stays on the grid and moves exactly with the snapped center: an object the camera follows
+        // exactly (the player at the end of the approach) keeps its screen pixel instead of alternating between two.
+        var center = SnapToPixels(cameraLookAt, pixelsPerUnit);
+        var halfSize = SnapToPixels(screenSizeNormalized / 2, pixelsPerUnit);
         
-        var globalOffset = cameraLookAt + new Vector2(-screenSizeNormalized.X / 2, screenSizeNormalized.Y / 2);
+        var globalOffset = center + new Vector2(-halfSize.X, halfSize.Y);
         
         globalOffset.X = MathF.Min(MathF.Max(0, globalOffset.X), mainLayer.SourceSize.Width - screenSizeNormalized.X);
         globalOffset.Y = MathF.Min(MathF.Max(screenSizeNormalized.Y, globalOffset.Y), mainLayer.SourceSize.Height);
 
+        // The main layer offset (speed 1) is the global offset - snap it first, the other layers follow from it.
+        globalOffset = SnapToPixels(globalOffset, pixelsPerUnit);
+
         var offset = LayerOffsetCalculator.CalculateLayerOffset(layer, mainLayer, globalOffset);
         
         offset = -offset * tileSize + targetSize.ToVector() / 2 + new Vector2(-targetSize.Width / 2f, targetSize.Height / 2f);
+        offset = SnapToPixels(offset, pixelScale);
         var visibleBounds = new RectangleF(-offset.X / tileSize, -offset.Y / tileSize, (float)targetSize.Width / tileSize, (float)targetSize.Height / tileSize);
         
         return (offset, visibleBounds);
+    }
+
+    /// <summary>Rounds to the nearest multiple of 1 / <paramref name="pixelsPerUnit"/> (no change for 0).</summary>
+    private static Vector2 SnapToPixels(Vector2 value, float pixelsPerUnit)
+    {
+        if (pixelsPerUnit <= 0)
+            return value;
+
+        return new Vector2(
+            MathF.Floor(value.X * pixelsPerUnit + 0.5f) / pixelsPerUnit,
+            MathF.Floor(value.Y * pixelsPerUnit + 0.5f) / pixelsPerUnit);
     }
     
     /// <summary>
     /// World-space rectangle (in tiles) of the main layer visible for the given camera position and target size
     /// (camera clamped to the map edges the same way as in rendering).
     /// </summary>
-    public static RectangleF GetVisibleBounds(MapDisplayElement map, Vector2 cameraLookAt, Size targetSize, int tileSize)
+    public static RectangleF GetVisibleBounds(MapDisplayElement map, Vector2 cameraLookAt, Size targetSize, int tileSize, float pixelScale = 0)
     {
         var mainLayer = map.Layers.First(o => o.IsMain);
-        return GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize).bounds;
+        return GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize, pixelScale).bounds;
+    }
+
+    /// <summary>
+    /// The slowest parallax speed per axis: the lowest layer speed between 0 and 1 (exclusive), 1 when there is none.
+    /// Static (0) and foreground (&gt;= 1) layers never move slower on the screen than the main layer.
+    /// </summary>
+    public static Vector2 GetSlowestParallaxSpeed(MapDisplayElement map)
+    {
+        var slowest = Vector2.One;
+        foreach (var layer in map.Layers)
+        {
+            if (layer.Speed.X > 0 && layer.Speed.X < slowest.X)
+                slowest.X = layer.Speed.X;
+
+            if (layer.Speed.Y > 0 && layer.Speed.Y < slowest.Y)
+                slowest.Y = layer.Speed.Y;
+        }
+
+        return slowest;
     }
 
     public static void RenderDebug(IRenderer renderer, MapDisplayElement map, ISimulation world, Vector2 cameraLookAt,
-        Size targetSize, IGameTemplate gameTemplate)
+        Size targetSize, IGameTemplate gameTemplate, float pixelScale = 0)
     {
         var tileSize = gameTemplate.TileSize;
         
         var mainLayer = map.Layers.First(o => o.IsMain);
-        var (offset, _) = GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize);
+        var (offset, _) = GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize, pixelScale);
         
         renderer.StateManager.SaveState();
         renderer.StateManager.Translate(offset);
@@ -76,18 +122,18 @@ public static class MapRenderer
     private delegate void RenderObjects(IRenderer renderer, LayerDisplayElement layer, object world, RectangleF bounds, RgbaColor color, bool front, int renderFilter);
     
     public static void Render(IRenderer renderer, MapDisplayElement map, ISimulation world, Vector2 cameraLookAt,
-        Size targetSize, IGameTemplate template, int filterMode)
+        Size targetSize, IGameTemplate template, int filterMode, float pixelScale = 0)
     {
-        Render(renderer, map, RenderGameObjectsSim, world, cameraLookAt, targetSize, template, filterMode);
-        RenderPostRenderers(renderer, map, world, cameraLookAt, targetSize, template, filterMode);
+        Render(renderer, map, RenderGameObjectsSim, world, cameraLookAt, targetSize, template, filterMode, pixelScale);
+        RenderPostRenderers(renderer, map, world, cameraLookAt, targetSize, template, filterMode, pixelScale);
     }
 
     private static void RenderPostRenderers(IRenderer renderer, MapDisplayElement map, ISimulation world, Vector2 cameraLookAt,
-        Size targetSize, IGameTemplate template, int filterMode)
+        Size targetSize, IGameTemplate template, int filterMode, float pixelScale)
     {
         var tileSize = template.TileSize;
         var mainLayer = map.Layers.First(o => o.IsMain);
-        var (offset, _) = GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize);
+        var (offset, _) = GetLayerRenderParameters(mainLayer, mainLayer, cameraLookAt, targetSize, tileSize, pixelScale);
 
         renderer.StateManager.SaveState();
         renderer.StateManager.Translate(offset);
@@ -106,14 +152,14 @@ public static class MapRenderer
         renderer.StateManager.RestoreState();
     }
 
-    private static void Render(IRenderer renderer, MapDisplayElement map, RenderObjects renderObjects, object world, Vector2 cameraLookAt, Size targetSize, IGameTemplate template, int filterMode)
+    private static void Render(IRenderer renderer, MapDisplayElement map, RenderObjects renderObjects, object world, Vector2 cameraLookAt, Size targetSize, IGameTemplate template, int filterMode, float pixelScale)
     {
         int tileSize = template.TileSize;
         var mainLayer = map.Layers.First(o => o.IsMain);
         
         foreach (var layer in map.Layers)
         {
-            var (offset, visibleBounds) = GetLayerRenderParameters(mainLayer, layer, cameraLookAt, targetSize, tileSize);
+            var (offset, visibleBounds) = GetLayerRenderParameters(mainLayer, layer, cameraLookAt, targetSize, tileSize, pixelScale);
             
             renderer.StateManager.SaveState();
             renderer.StateManager.Translate(offset);

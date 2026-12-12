@@ -291,7 +291,7 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
 
             var viewSize = target.Size.ToVector() / scale;
             var visibleBounds = MapRenderer.GetVisibleBounds(_mapDisplayElement, _camera.LookAt,
-                new Size((int)MathF.Ceiling(viewSize.X), (int)MathF.Ceiling(viewSize.Y)), _gameTemplate.TileSize);
+                new Size((int)MathF.Ceiling(viewSize.X), (int)MathF.Ceiling(viewSize.Y)), _gameTemplate.TileSize, scale);
 
             var tileSize = _gameTemplate.TileSize;
             _lightsContainer.Apply(new RectangleF(visibleBounds.X * tileSize, visibleBounds.Y * tileSize,
@@ -320,17 +320,19 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
 
         if (_camera is Camera camera)
         {
-            camera.VisibleBounds = MapRenderer.GetVisibleBounds(_mapDisplayElement, _camera.LookAt, renderSize, _gameTemplate.TileSize);
+            camera.VisibleBounds = MapRenderer.GetVisibleBounds(_mapDisplayElement, _camera.LookAt, renderSize, _gameTemplate.TileSize, scale);
 
             var mainLayerSize = _mapDisplayElement.Layers.First(o => o.IsMain).SourceSize;
             camera.SetMapClampArea(
                 new Vector2(mainLayerSize.Width, mainLayerSize.Height),
                 renderSize.ToVector() / _gameTemplate.TileSize);
+
+            camera.SetPixelGrid(_gameTemplate.TileSize * scale, MapRenderer.GetSlowestParallaxSpeed(_mapDisplayElement));
         }
         
         MapRenderer.Render(renderer, _mapDisplayElement, Simulation, _camera.LookAt, 
             renderSize, 
-            _gameTemplate, FilterMode);
+            _gameTemplate, FilterMode, scale);
 
         renderer.StateManager.RestoreState();
     }
@@ -360,7 +362,7 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         var size = target.Size.ToVector() / scale;
         MapRenderer.RenderDebug(renderer, _mapDisplayElement, Simulation, _camera.LookAt,
             new Size((int)MathF.Ceiling(size.X), (int)MathF.Ceiling(size.Y)),
-            _gameTemplate);
+            _gameTemplate, scale);
         
         renderer.StateManager.RestoreState();
     }

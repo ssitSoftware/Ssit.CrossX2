@@ -73,6 +73,174 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
     private Vector2? _mapSize;
     private Vector2 _viewSize;
 
+    // Render pixels per map unit and the slowest parallax layer speed per axis (SetPixelGrid). 0 = not rendered yet.
+    private float _pixelsPerUnit;
+    private Vector2 _slowestLayerSpeed = Vector2.One;
+
+    /// <summary>
+    /// Lowest speed (render pixels per second) at which the slowest parallax layer moves on the screen while the camera
+    /// eases into its target. The camera never moves slower than that (it reaches the target at a steady pace instead of
+    /// crawling towards it), so at a low render scale the far layers keep stepping evenly rather than one lone pixel
+    /// every now and then. With a 0.25 layer and 15 px/s the main layer moves 60 px/s (1 px a frame at 60 FPS).
+    /// 0 turns it off.
+    /// </summary>
+    public float MinParallaxPixelSpeed { get; set; } = 15f;
+
+    /// <summary>
+    /// Distance (render pixels) under which the camera stops easing towards its target. Closer than that it either
+    /// snaps onto the target (when it keeps moving the same way, so a slowly moving player stays on the same screen
+    /// pixel) or holds still (when the target turns back - no bouncing around the target point). Once the target has
+    /// stood still for <see cref="SettleTime"/> the camera snaps onto it and stays there until the target moves
+    /// farther than this distance. 0 turns it off.
+    /// </summary>
+    public float MinFollowPixelDistance { get; set; } = 1f;
+
+    /// <summary>How long (seconds) the target has to stand still before the camera settles on it.</summary>
+    private const float SettleTime = 0.1f;
+
+    /// <summary>A target moving less than this part of <see cref="MinFollowPixelDistance"/> counts as standing still.</summary>
+    private const float StillTolerance = 0.25f;
+
+    /// <summary>Per-axis state of the final approach (<see cref="ApproachAxis"/>).</summary>
+    private struct AxisApproach
+    {
+        /// <summary>Stopped on the target - held until the target leaves the minimal follow distance.</summary>
+        public bool Settled;
+
+        /// <summary>Sign of the last camera move on this axis (0 = none yet).</summary>
+        public int Direction;
+
+        /// <summary>The target position the still time is measured from (NaN = not set).</summary>
+        public float StillAnchor;
+
+        /// <summary>How long the target stayed within the still tolerance of <see cref="StillAnchor"/>.</summary>
+        public float StillTime;
+
+        public static AxisApproach Reset => new() { StillAnchor = float.NaN };
+    }
+
+    private AxisApproach _approachX = AxisApproach.Reset;
+    private AxisApproach _approachY = AxisApproach.Reset;
+
+    private float PixelsPerUnit => _pixelsPerUnit > 0 ? _pixelsPerUnit : template.TileSize;
+
+    private void ResetApproach()
+    {
+        _approachX = AxisApproach.Reset;
+        _approachY = AxisApproach.Reset;
+    }
+
+    /// <summary>
+    /// Set by the game instance on every render: render pixels per map unit (tile size × render scale) and the slowest
+    /// parallax layer speed per axis (<see cref="Rendering.Map.MapRenderer.GetSlowestParallaxSpeed"/>).
+    /// </summary>
+    internal void SetPixelGrid(float pixelsPerUnit, Vector2 slowestLayerSpeed)
+    {
+        _pixelsPerUnit = pixelsPerUnit;
+        _slowestLayerSpeed = slowestLayerSpeed;
+    }
+
+    /// <summary>
+    /// Makes the step from <see cref="_lookAt"/> to <paramref name="newLookAt"/> at least the minimal step on each axis
+    /// (<see cref="MinParallaxPixelSpeed"/>), without passing <paramref name="target"/>.
+    /// </summary>
+    private Vector2 ApplyMinStep(Vector2 newLookAt, Vector2 target, float dt)
+    {
+        if (_pixelsPerUnit <= 0 || MinParallaxPixelSpeed <= 0)
+            return newLookAt;
+
+        // Camera speed (map units per second) at which the slowest layer moves MinParallaxPixelSpeed on the screen.
+        var minSpeed = new Vector2(MinParallaxPixelSpeed) / (_slowestLayerSpeed * _pixelsPerUnit);
+
+        newLookAt.X = ApplyMinStep(_lookAt.X, newLookAt.X, target.X, minSpeed.X * dt);
+        newLookAt.Y = ApplyMinStep(_lookAt.Y, newLookAt.Y, target.Y, minSpeed.Y * dt);
+        return newLookAt;
+    }
+
+    private static float ApplyMinStep(float current, float next, float target, float minStep)
+    {
+        if (MathF.Abs(next - current) >= minStep)
+            return next;
+
+        var remaining = target - current;
+        return current + MathF.Sign(remaining) * MathF.Min(minStep, MathF.Abs(remaining));
+    }
+
+    /// <summary>
+    /// The final approach: within <see cref="MinFollowPixelDistance"/> of the target the camera snaps or holds instead
+    /// of easing (<see cref="ApproachAxis"/>). Without it, the camera snaps once it is closer than 0.1 map pixel.
+    /// </summary>
+    private Vector2 ApplyMinFollowDistance(Vector2 newLookAt, Vector2 target, float dt)
+    {
+        if (MinFollowPixelDistance <= 0)
+        {
+            var diff = newLookAt - target;
+            var epsilon = 0.1f / template.TileSize;
+
+            return MathF.Abs(diff.X) < epsilon && MathF.Abs(diff.Y) < epsilon ? target : newLookAt;
+        }
+
+        var minDistance = MinFollowPixelDistance / PixelsPerUnit;
+        newLookAt.X = ApproachAxis(ref _approachX, _lookAt.X, newLookAt.X, target.X, minDistance, dt);
+        newLookAt.Y = ApproachAxis(ref _approachY, _lookAt.Y, newLookAt.Y, target.Y, minDistance, dt);
+        return newLookAt;
+    }
+
+    private static float ApproachAxis(ref AxisApproach state, float current, float followed, float target, float minDistance, float dt)
+    {
+        // Still time: the target stays within the tolerance of the anchor (written so a NaN anchor restarts it).
+        if (!(MathF.Abs(target - state.StillAnchor) <= minDistance * StillTolerance))
+        {
+            state.StillAnchor = target;
+            state.StillTime = 0;
+        }
+        else
+        {
+            state.StillTime += dt;
+        }
+
+        var distance = target - current;
+        float next;
+
+        if (state.Settled && MathF.Abs(distance) <= minDistance)
+        {
+            // Settled: the target wiggles within the minimal distance - the camera doesn't move at all.
+            return current;
+        }
+
+        state.Settled = false;
+
+        if (MathF.Abs(distance) > minDistance)
+        {
+            // Far enough: the normal easing (with the minimal step).
+            next = followed;
+        }
+        else if (state.StillTime >= SettleTime)
+        {
+            // The target stopped: snap onto it and stay there.
+            next = target;
+            state.Settled = true;
+        }
+        else if (state.Direction == 0 || MathF.Sign(distance) == state.Direction)
+        {
+            // Catching up in the same direction: snap. With a slowly moving target this is lock-step following -
+            // the camera and the target change on the same fixed update, so the target keeps its screen pixel.
+            next = target;
+        }
+        else
+        {
+            // The target turned back by less than the minimal distance: hold instead of reversing.
+            next = current;
+        }
+
+        if (next != current)
+        {
+            state.Direction = MathF.Sign(next - current);
+        }
+
+        return next;
+    }
+
     /// <summary>
     /// Set by the game instance on every render. Lets the camera clamp its target to the map edges
     /// the same way <see cref="Rendering.Map.MapRenderer"/> does, before the right-stick offset is applied.
@@ -123,6 +291,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         _primaryFollowFactor = followFactor;
         
         _lookAt = _primaryTarget.Position + _primaryOffset;
+        ResetApproach();
     }
 
     public void SnapToPrimaryTarget()
@@ -132,6 +301,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         
         _lastTargetPositions.Clear();
         _lookAt = _primaryTarget.Position + _primaryOffset;
+        ResetApproach();
     }
 
     public void SetTemporaryTarget(IPositionObject positionObject, Vector2 offset, float followFactor, Action onFocused, TimeSpan returnAfter)
@@ -141,6 +311,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         _temporaryReturnTime = (float)returnAfter.TotalSeconds;
         _onTemporaryTargetFocused = onFocused;
         _temporaryFollowFactor = followFactor;
+        ResetApproach();
     }
 
     public void RemoveTemporaryTarget()
@@ -148,6 +319,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         _temporaryTarget = null;
         _temporaryOffset = Vector2.Zero;
         _temporaryReturnTime = 0f;
+        ResetApproach();
     }
 
     public void SetCameraWindow(int? width, int? height)
@@ -255,15 +427,8 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         
         var factor = MathF.Min(1, FollowFactor * dt * factorMul);
         var newLookAt = factor * target + (1 - factor) * _lookAt;
-        
-        var diff = newLookAt - target;
-        
-        var epsilon = 0.1f / template.TileSize;
-
-        if (MathF.Abs(diff.X) < epsilon && MathF.Abs(diff.Y) < epsilon)
-        {
-            newLookAt = target;
-        }
+        newLookAt = ApplyMinStep(newLookAt, target, dt);
+        newLookAt = ApplyMinFollowDistance(newLookAt, target, dt);
 
         _lookAt = newLookAt;
         
