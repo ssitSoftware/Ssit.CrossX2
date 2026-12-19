@@ -121,10 +121,26 @@ public static class MapRenderer
 
     private delegate void RenderObjects(IRenderer renderer, LayerDisplayElement layer, object world, RectangleF bounds, RgbaColor color, bool front, int renderFilter);
     
+    /// <param name="foregroundAlpha">
+    /// Opacity of the foreground layers (<see cref="LayerDisplayElement.IsForeground"/>), 0 - 1. Below 1 all of them
+    /// are rendered together into <paramref name="foregroundRenderTarget"/>, which is then drawn to the current target
+    /// with this alpha.
+    /// </param>
+    /// <param name="foregroundRenderTarget">
+    /// Offscreen target of the current render target size for the foreground layers. Null (or another size) = the
+    /// alpha is applied to every draw of the foreground layers instead, so their overlapping parts show through.
+    /// </param>
+    /// <param name="foregroundLayersSeparately">
+    /// Each foreground layer goes through <paramref name="foregroundRenderTarget"/> on its own and is drawn to the
+    /// current target with the alpha right after it (foreground layers show through each other, their own parts don't).
+    /// False = all foreground layers are rendered together and drawn once.
+    /// </param>
     public static void Render(IRenderer renderer, MapDisplayElement map, ISimulation world, Vector2 cameraLookAt,
-        Size targetSize, IGameTemplate template, int filterMode, float pixelScale = 0)
+        Size targetSize, IGameTemplate template, int filterMode, float pixelScale = 0,
+        float foregroundAlpha = 1, IRenderTarget foregroundRenderTarget = null, bool foregroundLayersSeparately = false)
     {
-        Render(renderer, map, RenderGameObjectsSim, world, cameraLookAt, targetSize, template, filterMode, pixelScale);
+        Render(renderer, map, RenderGameObjectsSim, world, cameraLookAt, targetSize, template, filterMode, pixelScale,
+            foregroundAlpha, foregroundRenderTarget, foregroundLayersSeparately);
         RenderPostRenderers(renderer, map, world, cameraLookAt, targetSize, template, filterMode, pixelScale);
     }
 
@@ -152,14 +168,47 @@ public static class MapRenderer
         renderer.StateManager.RestoreState();
     }
 
-    private static void Render(IRenderer renderer, MapDisplayElement map, RenderObjects renderObjects, object world, Vector2 cameraLookAt, Size targetSize, IGameTemplate template, int filterMode, float pixelScale)
+    private static void Render(IRenderer renderer, MapDisplayElement map, RenderObjects renderObjects, object world, Vector2 cameraLookAt, Size targetSize, IGameTemplate template, int filterMode, float pixelScale,
+        float foregroundAlpha, IRenderTarget foregroundRenderTarget, bool foregroundLayersSeparately)
     {
         int tileSize = template.TileSize;
         var mainLayer = map.Layers.First(o => o.IsMain);
+
+        foregroundAlpha = Math.Clamp(foregroundAlpha, 0, 1);
+        
+        // Translucent foreground: its layers are rendered on a transparent offscreen target, which is then drawn whole
+        // with the alpha - once for all of them (they don't show through each other), or after each one when separately.
+        var previousTarget = renderer.CurrentRenderTarget;
+        var offscreen = foregroundAlpha < 1 && foregroundRenderTarget is not null &&
+                        foregroundRenderTarget.Size == renderer.TargetSize;
+        var inForeground = false;
         
         foreach (var layer in map.Layers)
         {
+            if (layer.IsForeground)
+            {
+                // Fully transparent foreground - nothing to see.
+                if (foregroundAlpha <= 0)
+                    break;
+
+                if (offscreen && (!inForeground || foregroundLayersSeparately))
+                {
+                    renderer.SetRenderTarget(foregroundRenderTarget);
+                    renderer.Clear(RgbaColor.Transparent);
+                }
+
+                inForeground = true;
+            }
+            
             var (offset, visibleBounds) = GetLayerRenderParameters(mainLayer, layer, cameraLookAt, targetSize, tileSize, pixelScale);
+            
+            renderer.StateManager.SaveState();
+
+            if (inForeground && foregroundAlpha < 1 && !offscreen)
+            {
+                // No offscreen target - the alpha goes to every draw of the foreground.
+                renderer.StateManager.Tint(RgbaColor.White * foregroundAlpha);
+            }
             
             renderer.StateManager.SaveState();
             renderer.StateManager.Translate(offset);
@@ -169,43 +218,7 @@ public static class MapRenderer
                 map.LightsProvider.ApplyLights(renderer, layer.UseAmbientLight, layer.UseGlobalLights);
             }
 
-            if (layer.IsMain)
-            {
-                renderObjects(renderer, layer, world, visibleBounds, layer.TintColor, false, filterMode);
-            }
-            else if (filterMode == 0)
-            {
-                foreach (var obj in layer.DisplayObjects)
-                {
-                    if (obj.Zorder > 0)
-                    {
-                        continue;
-                    }
-                    
-                    DrawObject(renderer, visibleBounds, obj, layer.TintColor);
-                }
-            }
-
-            if (filterMode == 0)
-            {
-                RenderLayer(renderer, layer, visibleBounds);
-            }
-
-            if (layer.IsMain)
-            {
-                renderObjects(renderer, layer, world, visibleBounds, layer.TintColor, true, filterMode);
-            }
-            else if (filterMode == 0)
-            {
-                foreach (var obj in layer.DisplayObjects)
-                {
-                    if (obj.Zorder < 0)
-                    {
-                        continue;
-                    }
-                    DrawObject(renderer, visibleBounds, obj, layer.TintColor);
-                }
-            }
+            RenderLayerContents(renderer, layer, renderObjects, world, visibleBounds, filterMode);
             
             renderer.StateManager.RestoreState();
 
@@ -214,9 +227,84 @@ public static class MapRenderer
                 renderer.GeometryRenderer.FillRectangle(new RectangleF(Vector2.Zero, targetSize), renderer.CurrentPass == RenderPass.Glow ? RgbaColor.Black * layer.FogColor.Af: layer.FogColor);
             }
             
+            renderer.StateManager.RestoreState();
+            
             renderer.LightingManager.EnableLighting(false);
 
+            if (inForeground && offscreen && foregroundLayersSeparately)
+            {
+                renderer.SetRenderTarget(previousTarget);
+                DrawForegroundImage(renderer, foregroundRenderTarget, foregroundAlpha);
+            }
         }
+
+        if (inForeground && offscreen && !foregroundLayersSeparately)
+        {
+            renderer.SetRenderTarget(previousTarget);
+            DrawForegroundImage(renderer, foregroundRenderTarget, foregroundAlpha);
+        }
+    }
+
+    private static void RenderLayerContents(IRenderer renderer, LayerDisplayElement layer, RenderObjects renderObjects,
+        object world, RectangleF visibleBounds, int filterMode)
+    {
+        if (layer.IsMain)
+        {
+            renderObjects(renderer, layer, world, visibleBounds, layer.TintColor, false, filterMode);
+        }
+        else if (filterMode == 0)
+        {
+            foreach (var obj in layer.DisplayObjects)
+            {
+                if (obj.Zorder > 0)
+                {
+                    continue;
+                }
+                
+                DrawObject(renderer, visibleBounds, obj, layer.TintColor);
+            }
+        }
+
+        if (filterMode == 0)
+        {
+            RenderLayer(renderer, layer, visibleBounds);
+        }
+
+        if (layer.IsMain)
+        {
+            renderObjects(renderer, layer, world, visibleBounds, layer.TintColor, true, filterMode);
+        }
+        else if (filterMode == 0)
+        {
+            foreach (var obj in layer.DisplayObjects)
+            {
+                if (obj.Zorder < 0)
+                {
+                    continue;
+                }
+                DrawObject(renderer, visibleBounds, obj, layer.TintColor);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Draws the offscreen foreground image 1:1 over the current target with the given alpha.
+    /// </summary>
+    private static void DrawForegroundImage(IRenderer renderer, IRenderTarget image, float alpha)
+    {
+        // The image is already lit - don't light it again.
+        renderer.LightingManager.EnableLighting(false);
+        
+        renderer.StateManager.SaveState();
+        
+        // Identity transform (same size as the current target), white tint (an outer tint is already in the image).
+        renderer.StateManager.ResetCurrentState();
+        renderer.StateManager.SetBlendMode(BlendMode.AlphaBlend);
+        renderer.StateManager.SetTextureFilter(TextureFilter.Point);
+        
+        renderer.SpriteRenderer.Draw(image, new RectangleF(Vector2.Zero, image.Size.ToVector()), nullableColor: RgbaColor.White * alpha);
+        
+        renderer.StateManager.RestoreState();
     }
 
     private static void RenderLayer(IRenderer renderer, LayerDisplayElement layer, RectangleF bounds)

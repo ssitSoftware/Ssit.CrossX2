@@ -64,6 +64,19 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         /// How many times the checkpoint preview is smaller than the rendered frame.
         /// </summary>
         public float CheckpointPreviewDownSize { get; set; } = 4;
+
+        /// <summary>
+        /// Opacity of the foreground layers (from the first layer after the main one with a speed above 1 to the end),
+        /// 0 - 1. Below 1 they are all rendered onto one offscreen texture, which is then drawn onto the scene with this alpha.
+        /// </summary>
+        public float ForegroundLayersAlpha { get; set; } = 1;
+
+        /// <summary>
+        /// With <see cref="ForegroundLayersAlpha"/> below 1: each foreground layer is rendered offscreen and drawn onto
+        /// the scene on its own (the layers show through each other). False = all of them are rendered onto one texture
+        /// and drawn together.
+        /// </summary>
+        public bool RenderForegroundLayersSeparately { get; set; }
     }
     
     /// <summary>
@@ -117,6 +130,12 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
     private readonly MapLightsContainer _lightsContainer;
     private bool _isActive;
 
+    private readonly float _foregroundLayersAlpha;
+    private readonly bool _renderForegroundLayersSeparately;
+    
+    // Offscreen target for the foreground layers - created on the first render when needed, see GetForegroundRenderTarget.
+    private IRenderTarget _foregroundRenderTarget;
+
     void IGameInstance.Render(IRenderer renderer, RectangleF target, int renderPass, float scale)
     {
         if (renderPass != 0)
@@ -149,6 +168,8 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         _scheduler = scheduler;
         _gameTemplate = gameTemplate;
         _backgroundRenderer = parameters.BackgroundRenderer;
+        _foregroundLayersAlpha = Math.Clamp(parameters.ForegroundLayersAlpha, 0, 1);
+        _renderForegroundLayersSeparately = parameters.RenderForegroundLayersSeparately;
         
         var mapId = MapPathHelper.MapId(parameters.MapPath, parameters.MapPathPrefix);
         
@@ -332,9 +353,33 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         
         MapRenderer.Render(renderer, _mapDisplayElement, Simulation, _camera.LookAt, 
             renderSize, 
-            _gameTemplate, FilterMode, scale);
+            _gameTemplate, FilterMode, scale, _foregroundLayersAlpha, GetForegroundRenderTarget(renderer),
+            _renderForegroundLayersSeparately);
 
         renderer.StateManager.RestoreState();
+    }
+
+    /// <summary>
+    /// Offscreen target of the current render target size for the foreground layers (one shared by all of them),
+    /// null when they are opaque or the map has none. Recreated when the render target size changes.
+    /// </summary>
+    private IRenderTarget GetForegroundRenderTarget(IRenderer renderer)
+    {
+        if (_foregroundLayersAlpha >= 1 || !_mapDisplayElement.HasForegroundLayers)
+            return null;
+
+        var size = renderer.TargetSize;
+        
+        if (_foregroundRenderTarget?.Size != size)
+        {
+            _foregroundRenderTarget?.Dispose();
+            _foregroundRenderTarget = Container.IoCConstruct<IRenderTarget>(new CreateRenderTargetParameters
+            {
+                Size = size
+            });
+        }
+
+        return _foregroundRenderTarget;
     }
 
     protected RgbaColor GetBgColor()
@@ -399,7 +444,12 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         _isDisposed = true;
         Task.Delay(1000).ContinueWith(_ =>
         {
-            _scheduler.Schedule(_mapDisplayElement.Dispose);
+            _scheduler.Schedule(() =>
+            {
+                _mapDisplayElement.Dispose();
+                _foregroundRenderTarget?.Dispose();
+                _foregroundRenderTarget = null;
+            });
             Simulation.Dispose();
             Container?.Dispose();
             _backgroundRenderer?.Dispose();

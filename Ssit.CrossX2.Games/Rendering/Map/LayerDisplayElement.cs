@@ -18,6 +18,11 @@ public class LayerDisplayElement: IDisposable
     public float Depth { get; }
     public bool UseGlobalLights { get; }
     public bool UseAmbientLight { get; }
+    /// <summary>
+    /// Foreground layer: the first layer after the main one with a speed above 1 and every layer after it
+    /// (set by <see cref="MapDisplayElement"/>).
+    /// </summary>
+    public bool IsForeground { get; internal set; }
 
     internal LayerDisplayElement(List<(RectangleF bounds, TilesDisplaySegment[] segments)> tiles,
         List<MapDisplayObject> displayObjects, float depth,
