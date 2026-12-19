@@ -14,10 +14,12 @@ public interface IRenderHostParameters
     /// Scaling mode and optional effects.
     /// </summary>
     RenderHostFlags Flags { get; set; }
+
     /// <summary>
     /// Smallest allowed integer scale of the design size.
     /// </summary>
     int MinScale { get; set; }
+
     /// <summary>
     /// Largest allowed integer scale of the design size.
     /// </summary>

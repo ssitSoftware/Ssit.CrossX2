@@ -34,6 +34,11 @@ public interface IStateManager
     /// </summary>
     void Translate(Vector2 offset);
     /// <summary>
+    /// Transforms current transform by transform.
+    /// </summary>
+    /// <param name="transform"></param>
+    void Transform(Matrix4x4 transform);
+    /// <summary>
     /// Multiplies the current tint color by color.
     /// </summary>
     void Tint(RgbaColor color);

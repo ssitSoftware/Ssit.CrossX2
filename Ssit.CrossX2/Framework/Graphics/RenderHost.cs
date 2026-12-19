@@ -159,8 +159,9 @@ internal class RenderHost : IRenderHost
                 size = new Vector2(_parameters.DesignSize.Height * scale * aspect, _parameters.DesignSize.Height * scale);
                 break;
             case 0:
-                scale = _parameters.MinScale;
-                size = _parameters.DesignSize.ToVector() * scale;
+                // No match mode: render 1:1 into a target of the window (main target) size.
+                scale = 1;
+                size = _targetSize.ToVector();
                 break;
         }
         

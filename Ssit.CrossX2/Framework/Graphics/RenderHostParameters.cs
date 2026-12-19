@@ -14,7 +14,7 @@ internal class RenderHostParameters: BindableModel, IRenderHostParameters
     {
         get;
         set => SetField(ref field, value);
-    } = RenderHostFlags.MatchHeight;
+    } = RenderHostFlags.None;
 
     public int MinScale
     {
@@ -32,13 +32,13 @@ internal class RenderHostParameters: BindableModel, IRenderHostParameters
     {
         get;
         set => SetField(ref field, value);
-    }
+    } = 0.1f;
 
     public float? MaxAspect
     {
         get;
         set => SetField(ref field, value);
-    }
+    } = 100f;
 
     public IPostRenderer PostRenderer { get; set; }
 }

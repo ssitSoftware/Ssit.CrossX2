@@ -7,6 +7,10 @@ namespace Ssit.CrossX2.Framework.Graphics;
 public enum RenderHostFlags
 {
     /// <summary>
+    /// No scaling or effects.
+    /// </summary>
+    None = 0,
+    /// <summary>
     /// Scale so the width matches the window; the height follows the window's aspect ratio.
     /// </summary>
     MatchWidth = 1,

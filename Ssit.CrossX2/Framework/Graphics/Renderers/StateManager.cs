@@ -62,6 +62,14 @@ public class StateManager : IStateManager
         OnStateUpdated();
     }
 
+    public void Transform(Matrix4x4 transform)
+    {
+        if (transform.IsIdentity) return;
+        
+        _state.Transform = transform * _state.Transform;
+        OnStateUpdated();
+    }
+
     public void Tint(RgbaColor color)
     {
         _state.TintColor *= color;
