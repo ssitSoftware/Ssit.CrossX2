@@ -79,7 +79,40 @@ renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vect
 renderer.DrawMesh(mesh.Resource, Matrix4x4.CreateRotationY(angle));
 ```
 
-Only static meshes are supported for now (no skins, morph targets or animations).
+### Animated meshes
+
+Skins (`JOINTS_0`/`WEIGHTS_0`, up to `MeshSkin.MaxJoints` = 128 joints) and node animations
+(translation, rotation and scale; linear, step and cubic spline interpolation) are loaded into
+`Mesh.Nodes`, `Mesh.Skins` and `Mesh.Animations`. Each glTF animation is a sequence played by an
+`IMeshAnimator`, the 3D counterpart of `SpriteInstance`:
+
+```csharp
+// IIoCContainer container (injected)
+using var mesh = contentManager.Get<Mesh>("assets:/Models/Merchant.glb");
+
+var animator = container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters { Mesh = mesh.Resource });
+animator.BlendDuration = 0.25f;   // cross-fade when switching sequences
+animator.SetSequence("walk");
+
+// Update
+animator.Update(dt);
+
+// Draw (3D mode)
+renderer.DrawMesh(animator, Matrix4x4.CreateRotationY(angle));
+```
+
+The animator only computes the pose; it never draws. `GetSkinMatrices(skinIndex)` returns plain joint
+matrices and `GetNodeTransform(nodeIndex)` the model-space transform of any node (e.g. to attach a weapon
+to a hand). `DrawMesh(animator)` passes them to the render queue: skinned parts go through
+`IPrimitiveRenderer.RenderSkinnedMesh` (`renderer.PrimitiveRenderer`), which skins the vertices on the GPU,
+and rigid parts follow their animated node through `RenderMesh`. Primitive renderer calls flush the render
+queue first, so they keep their place in the drawing order.
+
+Other members: `Sequences`, `CurrentSequence`, `Time`, `Duration`, `Speed` (negative plays backwards),
+`Loop` (false stops on the last frame and sets `IsFinished`) and `Handler` (`OnSequenceFinished`).
+The animator does not own the mesh, so keep the mesh handle alive while it is used.
+
+Not supported yet: morph targets, more than four joints per vertex (`JOINTS_1`/`WEIGHTS_1`).
 
 ## Custom Loaders
 

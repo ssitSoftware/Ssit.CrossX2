@@ -111,18 +111,6 @@ internal unsafe class SdlGpuRenderQueue: IDisposable, IRenderQueueInternal
         _buffer[_currentPosition++] = p3;
     }
 
-    public void PushVertices(PrimitiveType type, IVertexBuffer vertices, int start, int count, ITexture texture = null)
-    {
-        Flush();
-        _renderer.PrimitiveRenderer.RenderVertices(type, vertices, start, count, texture);
-    }
-
-    public void PushMesh(IMeshObject mesh, ITexture texture = null)
-    {
-        Flush();
-        _primitiveRenderer.RenderMesh(mesh, texture);
-    }
-
     private void CheckBufferOverflow(int count)
     {
         if (_currentPosition + count >= BufferVerticesCount)

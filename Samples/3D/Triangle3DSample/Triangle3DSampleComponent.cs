@@ -1,20 +1,21 @@
 using System.Numerics;
+using SamplesCommon;
 using Ssit.CrossX2.Framework;
-using Ssit.CrossX2.Framework.Core;
 using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Lighting;
-using Ssit.CrossX2.Framework.IoC;
 
 namespace Triangle3DSample;
 
-public class Triangle3DSampleComponent(IRenderer renderer, IIoCContainer container): IAppComponent
+public class Triangle3DSampleComponent(SampleServices services): SampleComponent(services)
 {
     private float _rotation;
     private IVertexBuffer _vertexBuffer;
+
+    protected override string Title => "Triangle 3D";
     
-    public void Initialize()
+    protected override void OnInitialize()
     {
-        _vertexBuffer = container.IoCConstruct<IVertexBuffer>(new CreateVertexBufferParameters
+        _vertexBuffer = Services.Container.IoCConstruct<IVertexBuffer>(new CreateVertexBufferParameters
         {
             Components = VertexPcnt.Components,
             Count = 6
@@ -29,17 +30,15 @@ public class Triangle3DSampleComponent(IRenderer renderer, IIoCContainer contain
         ]);
     }
 
-    public void SetActive(bool active)
-    {
-    }
-
-    public void Update(float dt)
+    protected override void OnUpdate(float dt)
     {
         _rotation += dt;
     }
 
-    public void Draw()
+    protected override void OnDraw()
     {
+        var renderer = Services.Renderer;
+
         renderer.Clear(RgbaColor.Black);
         
         renderer.StateManager.SaveState();
@@ -59,10 +58,6 @@ public class Triangle3DSampleComponent(IRenderer renderer, IIoCContainer contain
         renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 2, 5), Vector3.Zero);
         renderer.StateManager.Transform(Matrix4x4.CreateRotationY(_rotation));
 
-        renderer.RenderQueue.PushVertices(PrimitiveType.Triangles, _vertexBuffer, 0, 6);
-    }
-
-    public void Dispose()
-    {
+        renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Triangles, _vertexBuffer, 0, 6);
     }
 }

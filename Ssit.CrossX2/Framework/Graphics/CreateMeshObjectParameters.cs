@@ -13,4 +13,9 @@ public class CreateMeshObjectParameters
     /// Triangle list indices into <see cref="Vertices"/>; three per triangle, counter-clockwise front faces.
     /// </summary>
     public uint[] Indices { get; init; }
+    /// <summary>
+    /// Optional skinning data, one element per vertex in <see cref="Vertices"/>. When set, the mesh object
+    /// can be drawn with <see cref="Renderers.IPrimitiveRenderer.RenderSkinnedMesh"/>.
+    /// </summary>
+    public VertexSkin[] Skin { get; init; }
 }

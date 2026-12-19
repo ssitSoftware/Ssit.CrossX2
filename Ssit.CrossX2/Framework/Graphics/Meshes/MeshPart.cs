@@ -9,5 +9,19 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// <param name="Name">Name of the source node (or mesh), may be null.</param>
 /// <param name="MeshObject">Geometry to draw.</param>
 /// <param name="Texture">Texture of the part's material; null when the material has none.</param>
-/// <param name="Transform">Part transform relative to the mesh origin (applied before the world transform).</param>
-public sealed record MeshPart(string Name, IMeshObject MeshObject, ITexture Texture, Matrix4x4 Transform);
+/// <param name="Transform">Part rest transform relative to the mesh origin (applied before the world transform).</param>
+/// <param name="NodeIndex">
+/// Node of the part in <see cref="Mesh.Nodes"/>, or -1. When the mesh is animated, a rigid part follows this node's
+/// animated transform instead of <paramref name="Transform"/>.
+/// </param>
+/// <param name="SkinIndex">
+/// Skin in <see cref="Mesh.Skins"/> that deforms this part, or -1 for a rigid part. Skinned parts are placed
+/// by their joints only (glTF ignores the transform of a skinned mesh node).
+/// </param>
+public sealed record MeshPart(string Name, IMeshObject MeshObject, ITexture Texture, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1)
+{
+    /// <summary>
+    /// True when the part is deformed by a skin.
+    /// </summary>
+    public bool IsSkinned => SkinIndex >= 0;
+}

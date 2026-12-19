@@ -4,5 +4,8 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics;
 
 internal interface ISdlGpuPipelineManager: IDisposable
 {
-    ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType);
+    /// <summary>
+    /// Pipeline for the current render state. <paramref name="skinned"/> selects GPU skinning (3D triangles only).
+    /// </summary>
+    ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType, bool skinned = false);
 }

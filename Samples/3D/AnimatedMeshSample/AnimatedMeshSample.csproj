@@ -4,16 +4,19 @@
         <OutputType>Exe</OutputType>
         <TargetFramework>net10.0</TargetFramework>
         <ImplicitUsings>enable</ImplicitUsings>
-        <Nullable>enable</Nullable>
+        <Nullable>disable</Nullable>
     </PropertyGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\..\..\Ssit.CrossX2\Ssit.CrossX2.csproj" />
+      <ProjectReference Include="..\..\SamplesCommon\SamplesCommon.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-      <!-- Served by SimpleAppInitializer's "assets:" drive as assets:/Resources/<file> -->
-      <EmbeddedResource Include="Resources\*.glb" LogicalName="AnimatedMeshSample.Assets.Resources.%(Filename)%(Extension)" />
+      <None Remove="Resources\A03_merchant.glb" />
+      <None Remove="Resources\Wraith_Animated.glb" />
+      <Content Include="Resources\Wraith_Animated.glb">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
     </ItemGroup>
 
 </Project>

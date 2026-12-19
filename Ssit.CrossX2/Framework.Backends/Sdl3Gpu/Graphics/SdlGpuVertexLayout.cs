@@ -104,4 +104,42 @@ internal static unsafe class GpuVertexLayout
 
         return attributes;
     }
+
+    /// <summary>
+    /// Vertex stream of <see cref="VertexSkin"/> (skinned meshes keep it next to the <see cref="VertexPcnt"/> stream).
+    /// </summary>
+    public static SDL_GPUVertexBufferDescription CreateSkinVertexBufferDescription(uint slot)
+    {
+        return new SDL_GPUVertexBufferDescription
+        {
+            slot = slot,
+            pitch = (uint)sizeof(VertexSkin),
+            input_rate = SDL_GPUVertexInputRate.SDL_GPU_VERTEXINPUTRATE_VERTEX,
+            instance_step_rate = 0,
+        };
+    }
+
+    /// <summary>
+    /// Attributes of <see cref="VertexSkin"/>: joints at <paramref name="firstLocation"/>, weights right after (both float4).
+    /// </summary>
+    public static SDL_GPUVertexAttribute[] CreateSkinVertexAttributes(uint firstLocation, uint bufferSlot)
+    {
+        return
+        [
+            new SDL_GPUVertexAttribute
+            {
+                location = firstLocation,
+                buffer_slot = bufferSlot,
+                format = SDL_GPUVertexElementFormat.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+                offset = 0,
+            },
+            new SDL_GPUVertexAttribute
+            {
+                location = firstLocation + 1,
+                buffer_slot = bufferSlot,
+                format = SDL_GPUVertexElementFormat.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+                offset = (uint)sizeof(Vector4),
+            },
+        ];
+    }
 }

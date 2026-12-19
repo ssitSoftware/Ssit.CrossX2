@@ -1,9 +1,10 @@
 namespace Ssit.CrossX2.Framework.Graphics;
 
 /// <summary>
-/// GPU mesh geometry: an indexed triangle list of <see cref="VertexPcnt"/> vertices.
+/// GPU mesh geometry: an indexed triangle list of <see cref="VertexPcnt"/> vertices, optionally with
+/// <see cref="VertexSkin"/> skinning data.
 /// Create it through the IoC container with <see cref="CreateMeshObjectParameters"/> and draw it in 3D mode
-/// with <see cref="Renderers.IRenderQueue.PushMesh"/>.
+/// with <see cref="Renderers.IPrimitiveRenderer.RenderMesh"/> (or <see cref="Renderers.IPrimitiveRenderer.RenderSkinnedMesh"/> when skinned).
 /// </summary>
 public interface IMeshObject: IDisposable
 {
@@ -15,4 +16,8 @@ public interface IMeshObject: IDisposable
     /// Number of indices (three per triangle).
     /// </summary>
     int IndexCount { get; }
+    /// <summary>
+    /// True when the mesh object has skinning data (<see cref="CreateMeshObjectParameters.Skin"/>).
+    /// </summary>
+    bool IsSkinned { get; }
 }

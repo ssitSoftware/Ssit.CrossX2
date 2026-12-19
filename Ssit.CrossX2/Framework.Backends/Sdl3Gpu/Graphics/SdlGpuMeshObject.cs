@@ -6,7 +6,8 @@ using static SDL.SDL3;
 namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics;
 
 /// <summary>
-/// SDL GPU implementation of <see cref="IMeshObject"/>: a <see cref="VertexPcnt"/> vertex buffer and a 32-bit index buffer.
+/// SDL GPU implementation of <see cref="IMeshObject"/>: a <see cref="VertexPcnt"/> vertex buffer, a 32-bit index buffer
+/// and, for skinned meshes, a second <see cref="VertexSkin"/> vertex buffer (bound to vertex slot 1).
 /// The data is copied into a transfer buffer in the constructor; the GPU upload runs on the main thread,
 /// because content can be loaded from worker threads (same reason as in <see cref="SdlGpuTexture"/>).
 /// </summary>
@@ -19,13 +20,16 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
 
     private SDL_GPUBuffer* _vertexBuffer;
     private SDL_GPUBuffer* _indexBuffer;
+    private SDL_GPUBuffer* _skinBuffer;
     private bool _disposed;
 
     public int VertexCount { get; }
     public int IndexCount { get; }
+    public bool IsSkinned { get; }
 
     internal SDL_GPUBuffer* VertexBufferHandle => _vertexBuffer;
     internal SDL_GPUBuffer* IndexBufferHandle => _indexBuffer;
+    internal SDL_GPUBuffer* SkinBufferHandle => _skinBuffer;
 
     public SdlGpuMeshObject(SdlHandles handles, IActionScheduler actionScheduler, CreateMeshObjectParameters parameters)
     {
@@ -33,12 +37,16 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
 
         var vertices = parameters.Vertices;
         var indices = parameters.Indices;
+        var skin = parameters.Skin;
 
         if (vertices is null || vertices.Length == 0)
             throw new ArgumentException("Mesh object needs at least one vertex.", nameof(parameters));
 
         if (indices is null || indices.Length == 0 || indices.Length % 3 != 0)
             throw new ArgumentException("Mesh object needs a triangle list: a non-zero multiple of 3 indices.", nameof(parameters));
+
+        if (skin is not null && skin.Length != vertices.Length)
+            throw new ArgumentException($"Mesh object has {vertices.Length} vertices but {skin.Length} skin elements.", nameof(parameters));
 
         foreach (var index in indices)
         {
@@ -51,28 +59,31 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
 
         VertexCount = vertices.Length;
         IndexCount = indices.Length;
+        IsSkinned = skin is not null;
 
         var vertexBytes = (uint)(vertices.Length * sizeof(VertexPcnt));
         var indexBytes = (uint)(indices.Length * sizeof(uint));
-
-        _vertexBuffer = CreateBuffer(SDL_GPUBufferUsageFlags.SDL_GPU_BUFFERUSAGE_VERTEX, vertexBytes);
+        var skinBytes = skin is not null ? (uint)(skin.Length * sizeof(VertexSkin)) : 0u;
 
         try
         {
+            _vertexBuffer = CreateBuffer(SDL_GPUBufferUsageFlags.SDL_GPU_BUFFERUSAGE_VERTEX, vertexBytes);
             _indexBuffer = CreateBuffer(SDL_GPUBufferUsageFlags.SDL_GPU_BUFFERUSAGE_INDEX, indexBytes);
+
+            if (skin is not null)
+                _skinBuffer = CreateBuffer(SDL_GPUBufferUsageFlags.SDL_GPU_BUFFERUSAGE_VERTEX, skinBytes);
         }
         catch
         {
-            SDL_ReleaseGPUBuffer(_device, _vertexBuffer);
-            _vertexBuffer = null;
+            ReleaseBuffers();
             throw;
         }
 
-        // One transfer buffer for both: vertices first, indices right after (36 * n bytes keeps 4-byte alignment).
+        // One transfer buffer for all: vertices, indices, then skin data (36, 4 and 32 byte elements keep 4-byte alignment).
         var transferBufferCreateInfo = new SDL_GPUTransferBufferCreateInfo
         {
             usage = SDL_GPUTransferBufferUsage.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
-            size = vertexBytes + indexBytes,
+            size = vertexBytes + indexBytes + skinBytes,
         };
         SDL_GPUTransferBuffer* transferBuffer = SDL_CreateGPUTransferBuffer(_device, &transferBufferCreateInfo);
 
@@ -95,13 +106,18 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
 
         new ReadOnlySpan<VertexPcnt>(vertices).CopyTo(new Span<VertexPcnt>(mapped, vertices.Length));
         new ReadOnlySpan<uint>(indices).CopyTo(new Span<uint>(mapped + vertexBytes, indices.Length));
+
+        if (skin is not null)
+            new ReadOnlySpan<VertexSkin>(skin).CopyTo(new Span<VertexSkin>(mapped + vertexBytes + indexBytes, skin.Length));
+
         SDL_UnmapGPUTransferBuffer(_device, transferBuffer);
 
         // Queue order guarantees this runs before the next Render and before the release scheduled by Dispose.
         var device = _device;
         var vertexBuffer = _vertexBuffer;
         var indexBuffer = _indexBuffer;
-        _actionScheduler.ExecuteOnMainThread(() => Upload(device, transferBuffer, vertexBuffer, vertexBytes, indexBuffer, indexBytes));
+        var skinBuffer = _skinBuffer;
+        _actionScheduler.ExecuteOnMainThread(() => Upload(device, transferBuffer, vertexBuffer, vertexBytes, indexBuffer, indexBytes, skinBuffer, skinBytes));
 
         Count++;
     }
@@ -122,7 +138,8 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
     }
 
     private static void Upload(SDL_GPUDevice* device, SDL_GPUTransferBuffer* transferBuffer,
-        SDL_GPUBuffer* vertexBuffer, uint vertexBytes, SDL_GPUBuffer* indexBuffer, uint indexBytes)
+        SDL_GPUBuffer* vertexBuffer, uint vertexBytes, SDL_GPUBuffer* indexBuffer, uint indexBytes,
+        SDL_GPUBuffer* skinBuffer, uint skinBytes)
     {
         SDL_GPUCommandBuffer* commandBuffer = SDL_AcquireGPUCommandBuffer(device);
 
@@ -143,6 +160,13 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
         var indexRegion = new SDL_GPUBufferRegion { buffer = indexBuffer, offset = 0, size = indexBytes };
         SDL_UploadToGPUBuffer(copyPass, &indexSource, &indexRegion, false);
 
+        if (skinBuffer != null)
+        {
+            var skinSource = new SDL_GPUTransferBufferLocation { transfer_buffer = transferBuffer, offset = vertexBytes + indexBytes };
+            var skinRegion = new SDL_GPUBufferRegion { buffer = skinBuffer, offset = 0, size = skinBytes };
+            SDL_UploadToGPUBuffer(copyPass, &skinSource, &skinRegion, false);
+        }
+
         SDL_EndGPUCopyPass(copyPass);
         SDL_SubmitGPUCommandBuffer(commandBuffer);
 
@@ -153,8 +177,10 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
     {
         if (_vertexBuffer != null) SDL_ReleaseGPUBuffer(_device, _vertexBuffer);
         if (_indexBuffer != null) SDL_ReleaseGPUBuffer(_device, _indexBuffer);
+        if (_skinBuffer != null) SDL_ReleaseGPUBuffer(_device, _skinBuffer);
         _vertexBuffer = null;
         _indexBuffer = null;
+        _skinBuffer = null;
     }
 
     public void Dispose()
@@ -165,14 +191,17 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
         var device = _device;
         var vertexBuffer = _vertexBuffer;
         var indexBuffer = _indexBuffer;
+        var skinBuffer = _skinBuffer;
         _vertexBuffer = null;
         _indexBuffer = null;
+        _skinBuffer = null;
 
         // Release on the main thread, after the pending Upload queued by the constructor.
         _actionScheduler.Schedule(() =>
         {
             if (vertexBuffer != null) SDL_ReleaseGPUBuffer(device, vertexBuffer);
             if (indexBuffer != null) SDL_ReleaseGPUBuffer(device, indexBuffer);
+            if (skinBuffer != null) SDL_ReleaseGPUBuffer(device, skinBuffer);
         });
 
         _disposed = true;

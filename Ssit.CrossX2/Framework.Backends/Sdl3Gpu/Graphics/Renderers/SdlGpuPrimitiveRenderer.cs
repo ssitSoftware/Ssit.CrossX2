@@ -1,18 +1,29 @@
 using System.Numerics;
 using SDL;
+using Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 using Ssit.CrossX2.Framework.Graphics;
+using Ssit.CrossX2.Framework.Graphics.Meshes.Animation;
 using Ssit.CrossX2.Framework.Graphics.Renderers;
 using static SDL.SDL3;
 
 namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Renderers;
 
+/// <summary>
+/// SDL GPU <see cref="IPrimitiveRenderer"/>. The public (interface) methods flush the render queue before drawing,
+/// so immediate draws keep their place in the drawing order. The render queue itself draws its batches through
+/// the internal RenderVertices overload that takes an SDL buffer,
+/// which does not flush (it runs inside the flush).
+/// </summary>
 internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPipelineManager pipelineManager): IPrimitiveRenderer
 {
     private readonly SDL_GPUTexture*[] _sdlGpuTextures =  new SDL_GPUTexture*[3];
 
+    /// <summary>
+    /// Raw draw of a vertex range, used by the render queue's flush. Does not flush the queue.
+    /// </summary>
     internal void RenderVertices(PrimitiveType type, VertexComponents components, SDL_GPUBuffer* sdlBuffer, int start, int count, ITexture texture = null)
     {
-        var renderPass = BindPipeline(type, components, texture);
+        var renderPass = BindPipeline(type, components, texture, false, out _);
 
         int strideBytes = GpuVertexLayout.GetStrideBytes(components);
 
@@ -26,7 +37,55 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         SDL_DrawGPUPrimitives(renderPass, (uint)count, 1, 0, 0);
     }
 
-    internal void RenderMesh(IMeshObject mesh, ITexture texture = null)
+    public void RenderMesh(IMeshObject mesh, ITexture texture = null)
+    {
+        var sdlMesh = ValidateMesh(mesh);
+
+        FlushRenderQueue();
+
+        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture, false, out _);
+
+        var vertexBufferBinding = new SDL_GPUBufferBinding
+        {
+            buffer = sdlMesh.VertexBufferHandle,
+            offset = 0,
+        };
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBufferBinding, 1);
+
+        DrawIndexed(renderPass, sdlMesh);
+    }
+
+    public void RenderSkinnedMesh(IMeshObject mesh, ReadOnlySpan<Matrix4x4> jointMatrices, ITexture texture = null)
+    {
+        var sdlMesh = ValidateMesh(mesh);
+
+        if (!sdlMesh.IsSkinned || sdlMesh.SkinBufferHandle == null)
+        {
+            throw new ArgumentException("Mesh object has no skinning data - create it with CreateMeshObjectParameters.Skin.", nameof(mesh));
+        }
+
+        if (jointMatrices.Length == 0 || jointMatrices.Length > MeshSkin.MaxJoints)
+        {
+            throw new ArgumentException($"Skinned mesh needs 1 to {MeshSkin.MaxJoints} joint matrices, got {jointMatrices.Length}.", nameof(jointMatrices));
+        }
+
+        FlushRenderQueue();
+
+        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture, true, out var pipeline);
+
+        // Joint palette goes to vertex uniform slot 1 (slot 0 holds the transforms pushed by Bind).
+        ((SdlGpuSkinnedMesh3DPipeline)pipeline).PushJointMatrices(renderer.CommandBuffer, jointMatrices);
+
+        // Slot 0: VertexPcnt, slot 1: VertexSkin.
+        var vertexBufferBindings = stackalloc SDL_GPUBufferBinding[2];
+        vertexBufferBindings[0] = new SDL_GPUBufferBinding { buffer = sdlMesh.VertexBufferHandle, offset = 0 };
+        vertexBufferBindings[1] = new SDL_GPUBufferBinding { buffer = sdlMesh.SkinBufferHandle, offset = 0 };
+        SDL_BindGPUVertexBuffers(renderPass, 0, vertexBufferBindings, 2);
+
+        DrawIndexed(renderPass, sdlMesh);
+    }
+
+    private SdlGpuMeshObject ValidateMesh(IMeshObject mesh)
     {
         if (mesh is not SdlGpuMeshObject sdlMesh)
         {
@@ -43,15 +102,11 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
             throw new InvalidOperationException("Meshes can be drawn only in 3D mode - call Set3DRendering first.");
         }
 
-        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture);
+        return sdlMesh;
+    }
 
-        var vertexBufferBinding = new SDL_GPUBufferBinding
-        {
-            buffer = sdlMesh.VertexBufferHandle,
-            offset = 0,
-        };
-        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBufferBinding, 1);
-
+    private static void DrawIndexed(SDL_GPURenderPass* renderPass, SdlGpuMeshObject sdlMesh)
+    {
         var indexBufferBinding = new SDL_GPUBufferBinding
         {
             buffer = sdlMesh.IndexBufferHandle,
@@ -64,7 +119,7 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
     /// <summary>
     /// Validates the draw, binds the pipeline with its textures and uniforms and returns the render pass to draw in.
     /// </summary>
-    private SDL_GPURenderPass* BindPipeline(PrimitiveType type, VertexComponents components, ITexture texture)
+    private SDL_GPURenderPass* BindPipeline(PrimitiveType type, VertexComponents components, ITexture texture, bool skinned, out ISdlGpuPipeline pipeline)
     {
         if (texture is ISdlGpuTexture sdlTexture)
         {
@@ -93,7 +148,7 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
                 "Sprites, text and geometry from the render queue are 2D only - restore the 2D state before drawing them.");
         }
 
-        var pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type);
+        pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type, skinned);
         
         var commandBuffer = renderer.CommandBuffer;
         // 3D passes carry the depth buffer, 2D passes don't; switching mode restarts the pass.
@@ -117,7 +172,18 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         {
             throw new ArgumentException($"{nameof(vertices)} must be a {nameof(SdlGpuVertexBuffer)}", nameof(vertices));
         }
-        
+
+        FlushRenderQueue();
+
         RenderVertices(type, vertices.Components, sdlBuffer.Handle, start, count, texture);
+    }
+
+    /// <summary>
+    /// Draws everything queued so far, so an immediate draw lands after it.
+    /// </summary>
+    private void FlushRenderQueue()
+    {
+        // Null while the renderer is still being set up (the queue is created after this renderer).
+        (renderer.RenderQueue as IRenderQueueInternal)?.Flush();
     }
 }

@@ -1,4 +1,4 @@
 ﻿using AnimatedMeshSample;
-using Ssit.CrossX2.Framework.Core;
+using SamplesCommon;
 
-AppRunner.Run(new SimpleAppInitializer<AnimatedMeshSampleComponent>("CrossX2: Animated Mesh Sample"));
+SampleRunner.Run<AnimatedMeshSampleComponent>();

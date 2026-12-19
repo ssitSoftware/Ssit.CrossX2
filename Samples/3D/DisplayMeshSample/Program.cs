@@ -1,4 +1,4 @@
 ﻿using DisplayMeshSample;
-using Ssit.CrossX2.Framework.Core;
+using SamplesCommon;
 
-AppRunner.Run(new SimpleAppInitializer<DisplayMeshSampleComponent>("CrossX2: Display Mesh Sample"));
+SampleRunner.Run<DisplayMeshSampleComponent>();

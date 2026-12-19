@@ -52,6 +52,10 @@ public interface IRenderer
     /// </summary>
     IRenderQueue RenderQueue { get; }
     /// <summary>
+    /// Draws vertex buffers and meshes immediately (flushing the render queue first, so the order is kept).
+    /// </summary>
+    IPrimitiveRenderer PrimitiveRenderer { get; }
+    /// <summary>
     /// Redirects drawing into renderTarget; null draws to the window.
     /// </summary>
     void SetRenderTarget(IRenderTarget renderTarget);

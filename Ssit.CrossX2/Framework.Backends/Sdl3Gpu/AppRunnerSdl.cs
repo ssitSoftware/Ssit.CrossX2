@@ -13,6 +13,8 @@ using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Effects;
 using Ssit.CrossX2.Framework.Graphics.Font;
 using Ssit.CrossX2.Framework.Graphics.Internal;
+using Ssit.CrossX2.Framework.Graphics.Meshes;
+using Ssit.CrossX2.Framework.Graphics.Meshes.Animation;
 using Ssit.CrossX2.Framework.Input;
 using Ssit.CrossX2.Framework.Input.Internal;
 using Ssit.CrossX2.Framework.IoC.Impl;
@@ -59,6 +61,7 @@ internal static class AppRunnerSdl
             .WithSingleton<IAppTimer, AppTimer>()
             .WithImplementation<ITexture, SdlGpuTexture>()
             .WithImplementation<IMeshObject, SdlGpuMeshObject>()
+            .WithImplementation<IMeshAnimator, MeshAnimator>()
             .WithImplementation<ICrtSimEffect, CrtSimEffect>()
             .WithImplementation<IGlowEffect, GlowEffect>()
             .WithImplementation<ISharpScaleEffect, SharpScaleEffect>()

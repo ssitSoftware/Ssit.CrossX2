@@ -15,8 +15,9 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// with lighting disabled it gets white ambient and no lights.
 /// It always samples a diffuse texture: a built-in 1x1 white one when none is bound.
 /// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
+/// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
 /// </summary>
-internal sealed unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
+internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 {
     private readonly SdlGpuRenderer _gpuRenderer;
     private readonly SDL_GPUDevice* _device;
@@ -27,20 +28,40 @@ internal sealed unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     private readonly SDL_GPUSampler* _pointSampler;
 
     public SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType)
+        : this(gpuRenderer, primitiveType, skinned: false)
+    {
+    }
+
+    /// <param name="gpuRenderer">Renderer.</param>
+    /// <param name="primitiveType">Triangle or line list.</param>
+    /// <param name="skinned">
+    /// True for GPU skinning: the SkinnedMesh3D vertex shader with a second vertex stream (<see cref="VertexSkin"/>, slot 1)
+    /// and a second vertex uniform buffer (joint matrices, slot 1).
+    /// </param>
+    protected SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType, bool skinned)
     {
         _gpuRenderer = gpuRenderer;
         _device = gpuRenderer.Device;
 
-        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 1);
+        SDL_GPUShader* vertexShader = skinned
+            ? GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.SkinnedMesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 2)
+            : GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 1);
         SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 1, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
 
-        var vertexBufferDescriptions = stackalloc SDL_GPUVertexBufferDescription[1];
+        var vertexBufferCount = skinned ? 2 : 1;
+        var vertexBufferDescriptions = stackalloc SDL_GPUVertexBufferDescription[vertexBufferCount];
         vertexBufferDescriptions[0] = GpuVertexLayout.CreateVertexBufferDescription(VertexPcnt.Components);
 
         var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(VertexPcnt.Components);
+
+        if (skinned)
+        {
+            vertexBufferDescriptions[1] = GpuVertexLayout.CreateSkinVertexBufferDescription(slot: 1);
+            vertexAttributesManaged = [..vertexAttributesManaged, ..GpuVertexLayout.CreateSkinVertexAttributes((uint)vertexAttributesManaged.Length, bufferSlot: 1)];
+        }
 
         var swapchainFormat = SDL_GetGPUSwapchainTextureFormat(_device, gpuRenderer.Window);
 
@@ -64,7 +85,7 @@ internal sealed unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                     vertex_input_state = new SDL_GPUVertexInputState
                     {
                         vertex_buffer_descriptions = vertexBufferDescriptions,
-                        num_vertex_buffers = 1,
+                        num_vertex_buffers = (uint)vertexBufferCount,
                         vertex_attributes = vertexAttributes,
                         num_vertex_attributes = (uint)vertexAttributesManaged.Length,
                     },

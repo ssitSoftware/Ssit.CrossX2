@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
 using Newtonsoft.Json.Linq;
+using Ssit.CrossX2.Framework.Graphics.Meshes.Animation;
 using Ssit.CrossX2.Framework.Graphics.Misc;
 using Ssit.CrossX2.Framework.IO;
 using Ssit.CrossX2.Framework.IoC;
@@ -9,17 +10,19 @@ using Ssit.CrossX2.Framework.IoC;
 namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 
 /// <summary>
-/// Loads static <see cref="Mesh"/> resources from glTF 2.0: binary .glb files and .gltf files
+/// Loads <see cref="Mesh"/> resources from glTF 2.0: binary .glb files and .gltf files
 /// (with embedded data URIs or buffers/images next to the file).
 /// <para>
 /// Supported: node hierarchy (matrix or TRS) of the default scene, triangle primitives (lists, strips, fans),
 /// POSITION, NORMAL (flat normals are generated when missing), TEXCOORD_n, COLOR_0, float and quantized
 /// (normalized or integer) attributes, base color factor (baked into vertex colors), base color texture
-/// and emissive texture (used as the glow map).
+/// and emissive texture (used as the glow map), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
+/// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
 /// <para>
-/// Not supported yet: skins, morph targets, animations, sparse accessors, point/line primitives,
-/// texture transforms, double-sided and alpha-mode material flags, Draco/meshopt compressed geometry.
+/// Not supported yet: morph targets (and their weight animations), JOINTS_1/WEIGHTS_1 (more than 4 joints per vertex),
+/// sparse accessors, point/line primitives, texture transforms, double-sided and alpha-mode material flags,
+/// Draco/meshopt compressed geometry.
 /// </para>
 /// </summary>
 internal sealed class GltfMeshLoader
@@ -56,7 +59,13 @@ internal sealed class GltfMeshLoader
     private Vector3 _boundsMin = new(float.MaxValue);
     private Vector3 _boundsMax = new(float.MinValue);
 
-    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, ITexture Texture, Vector3[] Positions);
+    /// <param name="MaxJointIndex">Largest JOINTS_0 index of a weighted joint, or -1 when the primitive has no skinning data.</param>
+    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, ITexture Texture, Vector3[] Positions, int MaxJointIndex)
+    {
+        public bool IsSkinned => MaxJointIndex >= 0;
+    }
+
+    private MeshSkin[] _skins = [];
 
     private GltfMeshLoader(JObject root, ArraySegment<byte> glbBinary, string directory, IFilesProvider filesProvider, IIoCContainer container)
     {
@@ -115,13 +124,20 @@ internal sealed class GltfMeshLoader
 
         try
         {
+            var nodes = ReadNodes();
+
+            // Skins first: parts check their joint indices against the skin they use.
+            _skins = ReadSkins(nodes.Length);
+
             foreach (var nodeIndex in GetRootNodes())
             {
                 AddNode(nodeIndex, Matrix4x4.Identity, 0);
             }
 
+            var animations = ReadAnimations(nodes.Length);
+
             var bounds = _parts.Count > 0 ? new MeshBounds(_boundsMin, _boundsMax) : default;
-            return new Mesh(_parts, _createdMeshObjects, _createdTextures, bounds);
+            return new Mesh(_parts, _createdMeshObjects, _createdTextures, bounds, nodes, _skins, animations);
         }
         catch
         {
@@ -167,9 +183,21 @@ internal sealed class GltfMeshLoader
 
         if ((int?)node["mesh"] is { } meshIndex)
         {
+            var skinIndex = (int?)node["skin"] ?? -1;
+
+            if (skinIndex >= _skins.Length)
+                throw new InvalidDataException($"glTF: node {nodeIndex} uses skin {skinIndex}, the file has {_skins.Length} skins.");
+
             foreach (var primitive in GetMeshPrimitives(meshIndex))
             {
-                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.Texture, transform));
+                // A primitive without JOINTS_0/WEIGHTS_0 on a skinned node stays rigid.
+                var partSkin = skinIndex >= 0 && primitive.IsSkinned ? skinIndex : -1;
+
+                if (partSkin >= 0 && primitive.MaxJointIndex >= _skins[partSkin].Joints.Count)
+                    throw new InvalidDataException(
+                        $"glTF: node {nodeIndex} uses joint {primitive.MaxJointIndex}, its skin has {_skins[partSkin].Joints.Count} joints.");
+
+                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.Texture, transform, nodeIndex, partSkin));
                 ExtendBounds(primitive.Positions, transform);
             }
         }
@@ -196,11 +224,186 @@ internal sealed class GltfMeshLoader
                 (float)m[12], (float)m[13], (float)m[14], (float)m[15]);
         }
 
+        return GetTrs(node).ToMatrix();
+    }
+
+    private static NodeTransform GetTrs(JObject node)
+    {
         var translation = node["translation"] is JArray t ? new Vector3((float)t[0], (float)t[1], (float)t[2]) : Vector3.Zero;
         var rotation = node["rotation"] is JArray r ? new Quaternion((float)r[0], (float)r[1], (float)r[2], (float)r[3]) : Quaternion.Identity;
         var scale = node["scale"] is JArray s ? new Vector3((float)s[0], (float)s[1], (float)s[2]) : Vector3.One;
 
-        return Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+        return new NodeTransform(translation, rotation, scale);
+    }
+
+    // ---------------------------------------------------------------- nodes, skins and animations
+
+    private MeshNode[] ReadNodes()
+    {
+        if (_root["nodes"] is not JArray nodes)
+            return [];
+
+        var parents = new int[nodes.Count];
+        Array.Fill(parents, -1);
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            if (nodes[i]["children"] is not JArray children)
+                continue;
+
+            foreach (var child in children.Select(c => (int)c))
+            {
+                if (child < 0 || child >= nodes.Count)
+                    throw new InvalidDataException($"glTF: node {i} has child {child}, the file has {nodes.Count} nodes.");
+
+                if (parents[child] >= 0)
+                    throw new InvalidDataException($"glTF: node {child} has more than one parent.");
+
+                parents[child] = i;
+            }
+        }
+
+        var result = new MeshNode[nodes.Count];
+
+        for (var i = 0; i < nodes.Count; i++)
+        {
+            var node = (JObject)nodes[i];
+            var localMatrix = GetLocalTransform(node);
+
+            NodeTransform rest;
+
+            if (node["matrix"] is JArray)
+            {
+                // Animated nodes must use TRS (spec), so a matrix node is normally static and the animator uses
+                // LocalMatrix for it. The decomposition only matters for an (invalid) animated matrix node.
+                rest = Matrix4x4.Decompose(localMatrix, out var scale, out var rotation, out var translation)
+                    ? new NodeTransform(translation, rotation, scale)
+                    : NodeTransform.Identity;
+            }
+            else
+            {
+                rest = GetTrs(node);
+            }
+
+            result[i] = new MeshNode((string)node["name"], parents[i], localMatrix, rest);
+        }
+
+        return result;
+    }
+
+    private MeshSkin[] ReadSkins(int nodeCount)
+    {
+        if (_root["skins"] is not JArray skins)
+            return [];
+
+        var result = new MeshSkin[skins.Count];
+
+        for (var i = 0; i < skins.Count; i++)
+        {
+            var skin = (JObject)skins[i];
+            var name = (string)skin["name"];
+
+            var joints = (skin["joints"] as JArray)?.Select(j => (int)j).ToArray()
+                         ?? throw new InvalidDataException($"glTF: skin {i} has no joints.");
+
+            foreach (var joint in joints)
+            {
+                if (joint < 0 || joint >= nodeCount)
+                    throw new InvalidDataException($"glTF: skin {i} uses node {joint} as a joint, the file has {nodeCount} nodes.");
+            }
+
+            Matrix4x4[] inverseBindMatrices;
+
+            if ((int?)skin["inverseBindMatrices"] is { } accessorIndex)
+            {
+                inverseBindMatrices = ReadMatrices(accessorIndex);
+
+                if (inverseBindMatrices.Length < joints.Length)
+                    throw new InvalidDataException($"glTF: skin {i} has {joints.Length} joints but {inverseBindMatrices.Length} inverse bind matrices.");
+
+                inverseBindMatrices = inverseBindMatrices[..joints.Length];
+            }
+            else
+            {
+                // Spec: without the accessor every inverse bind matrix is the identity.
+                inverseBindMatrices = Enumerable.Repeat(Matrix4x4.Identity, joints.Length).ToArray();
+            }
+
+            result[i] = new MeshSkin(name, joints, inverseBindMatrices);
+        }
+
+        return result;
+    }
+
+    private MeshAnimation[] ReadAnimations(int nodeCount)
+    {
+        if (_root["animations"] is not JArray animations)
+            return [];
+
+        var result = new List<MeshAnimation>();
+        var names = new HashSet<string>();
+
+        for (var i = 0; i < animations.Count; i++)
+        {
+            var animation = (JObject)animations[i];
+            var samplers = animation["samplers"] as JArray ?? throw new InvalidDataException($"glTF: animation {i} has no samplers.");
+            var channels = new List<MeshAnimationChannel>();
+
+            if (animation["channels"] is JArray channelArray)
+            {
+                foreach (var channel in channelArray.Cast<JObject>())
+                {
+                    var target = channel["target"] as JObject;
+
+                    // Channels without a node target come from extensions (e.g. KHR_animation_pointer).
+                    if ((int?)target?["node"] is not { } node)
+                        continue;
+
+                    if (node < 0 || node >= nodeCount)
+                        throw new InvalidDataException($"glTF: animation {i} targets node {node}, the file has {nodeCount} nodes.");
+
+                    MeshAnimationPath path;
+
+                    switch ((string)target["path"])
+                    {
+                        case "translation": path = MeshAnimationPath.Translation; break;
+                        case "rotation": path = MeshAnimationPath.Rotation; break;
+                        case "scale": path = MeshAnimationPath.Scale; break;
+                        default: continue; // "weights" (morph targets) is not supported.
+                    }
+
+                    var sampler = (JObject)samplers[(int)channel["sampler"]];
+
+                    var interpolation = (string)sampler["interpolation"] switch
+                    {
+                        null or "LINEAR" => MeshAnimationInterpolation.Linear,
+                        "STEP" => MeshAnimationInterpolation.Step,
+                        "CUBICSPLINE" => MeshAnimationInterpolation.CubicSpline,
+                        var other => throw new NotSupportedException($"glTF: animation {i} uses unknown interpolation {other}.")
+                    };
+
+                    var times = ReadScalars((int)sampler["input"]);
+                    if (times.Length == 0)
+                        continue;
+
+                    var values = ReadAnimationValues((int)sampler["output"], path == MeshAnimationPath.Rotation ? 4 : 3);
+
+                    channels.Add(new MeshAnimationChannel(node, path, interpolation, times, values));
+                }
+            }
+
+            // Sequences are looked up by name, so names must be present and unique.
+            var name = (string)animation["name"];
+            if (string.IsNullOrEmpty(name) || !names.Add(name))
+            {
+                name = string.IsNullOrEmpty(name) ? $"animation{i}" : $"{name}_{i}";
+                names.Add(name);
+            }
+
+            result.Add(new MeshAnimation(name, channels));
+        }
+
+        return result.ToArray();
     }
 
     private void ExtendBounds(Vector3[] positions, Matrix4x4 transform)
@@ -267,9 +470,17 @@ internal sealed class GltfMeshLoader
 
         var colors = (int?)attributes["COLOR_0"] is { } colorAccessor ? ReadColors(colorAccessor) : null;
 
+        // Skinning needs both attributes; a primitive with only one of them is drawn rigid.
+        VertexSkin[] skin = null;
+        var maxJointIndex = -1;
+
+        if ((int?)attributes["JOINTS_0"] is { } jointsAccessor && (int?)attributes["WEIGHTS_0"] is { } weightsAccessor)
+            skin = ReadSkin(jointsAccessor, weightsAccessor, out maxJointIndex);
+
         CheckCount(normals?.Length, vertexCount, "NORMAL");
         CheckCount(uvs?.Length, vertexCount, "TEXCOORD");
         CheckCount(colors?.Length, vertexCount, "COLOR_0");
+        CheckCount(skin?.Length, vertexCount, "JOINTS_0/WEIGHTS_0");
 
         var sourceIndices = (int?)primitive["indices"] is { } indexAccessor
             ? ReadIndices(indexAccessor)
@@ -304,19 +515,60 @@ internal sealed class GltfMeshLoader
         if (normals is null)
         {
             // Spec: without normals, flat normals must be used - every triangle gets its own vertices.
-            (vertices, indices) = ExpandWithFlatNormals(vertices, indices);
+            (vertices, skin, indices) = ExpandWithFlatNormals(vertices, skin, indices);
         }
 
         var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
         {
             Vertices = vertices,
-            Indices = indices
+            Indices = indices,
+            Skin = skin
         });
         _createdMeshObjects.Add(meshObject);
 
         var texture = materialIndex is { } index2 ? GetMaterialTexture(index2) : null;
 
-        return new PrimitiveData(meshName, meshObject, texture, positions);
+        return new PrimitiveData(meshName, meshObject, texture, positions, maxJointIndex);
+    }
+
+    private VertexSkin[] ReadSkin(int jointsAccessor, int weightsAccessor, out int maxJointIndex)
+    {
+        // JOINTS_0 is unsigned byte/short and not normalized, so ReadAccessor returns the indices as whole floats.
+        var joints = ReadVectors4(jointsAccessor);
+        var weights = ReadVectors4(weightsAccessor);
+
+        if (joints.Length != weights.Length)
+            throw new InvalidDataException($"glTF: JOINTS_0 has {joints.Length} elements, WEIGHTS_0 has {weights.Length}.");
+
+        var result = new VertexSkin[joints.Length];
+        maxJointIndex = 0;
+
+        for (var i = 0; i < joints.Length; i++)
+        {
+            var w = Vector4.Max(weights[i], Vector4.Zero);
+            var sum = w.X + w.Y + w.Z + w.W;
+            var j = joints[i];
+
+            // Weights should already sum to 1; quantized weights often miss by a little.
+            // A vertex without weight follows the first listed joint instead of collapsing to the origin.
+            w = sum > 1e-6f ? w / sum : Vector4.UnitX;
+
+            // Only joints that carry weight matter (unused slots are often 0, but may hold anything).
+            if (w.X > 0f) maxJointIndex = Math.Max(maxJointIndex, (int)j.X);
+            if (w.Y > 0f) maxJointIndex = Math.Max(maxJointIndex, (int)j.Y);
+            if (w.Z > 0f) maxJointIndex = Math.Max(maxJointIndex, (int)j.Z);
+            if (w.W > 0f) maxJointIndex = Math.Max(maxJointIndex, (int)j.W);
+
+            // Unweighted slots point at joint 0 so the shader never indexes past the joint array.
+            j = new Vector4(w.X > 0f ? j.X : 0f, w.Y > 0f ? j.Y : 0f, w.Z > 0f ? j.Z : 0f, w.W > 0f ? j.W : 0f);
+
+            result[i] = new VertexSkin(j, w);
+        }
+
+        if (maxJointIndex >= MeshSkin.MaxJoints)
+            throw new NotSupportedException($"glTF: vertex uses joint {maxJointIndex}, at most {MeshSkin.MaxJoints} joints are supported.");
+
+        return result;
     }
 
     private static void CheckCount(int? count, int vertexCount, string attribute)
@@ -368,9 +620,10 @@ internal sealed class GltfMeshLoader
         }
     }
 
-    private static (VertexPcnt[] Vertices, uint[] Indices) ExpandWithFlatNormals(VertexPcnt[] vertices, uint[] indices)
+    private static (VertexPcnt[] Vertices, VertexSkin[] Skin, uint[] Indices) ExpandWithFlatNormals(VertexPcnt[] vertices, VertexSkin[] skin, uint[] indices)
     {
         var expanded = new VertexPcnt[indices.Length];
+        var expandedSkin = skin is not null ? new VertexSkin[indices.Length] : null;
         var sequential = new uint[indices.Length];
 
         for (var i = 0; i < indices.Length; i += 3)
@@ -390,12 +643,19 @@ internal sealed class GltfMeshLoader
             expanded[i + 1] = b;
             expanded[i + 2] = c;
 
+            if (expandedSkin is not null)
+            {
+                expandedSkin[i] = skin[indices[i]];
+                expandedSkin[i + 1] = skin[indices[i + 1]];
+                expandedSkin[i + 2] = skin[indices[i + 2]];
+            }
+
             sequential[i] = (uint)i;
             sequential[i + 1] = (uint)(i + 1);
             sequential[i + 2] = (uint)(i + 2);
         }
 
-        return (expanded, sequential);
+        return (expanded, expandedSkin, sequential);
     }
 
     private static RgbaColor ToPremultipliedColor(Vector4 color)
@@ -558,6 +818,68 @@ internal sealed class GltfMeshLoader
         return result;
     }
 
+    private Vector4[] ReadVectors4(int accessorIndex)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components != 4)
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} must be VEC4.");
+
+        var result = new Vector4[count];
+        for (var i = 0; i < count; i++)
+            result[i] = new Vector4(values[i * 4], values[i * 4 + 1], values[i * 4 + 2], values[i * 4 + 3]);
+
+        return result;
+    }
+
+    private float[] ReadScalars(int accessorIndex)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out _);
+        if (components != 1)
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} must be SCALAR.");
+
+        return values;
+    }
+
+    /// <summary>
+    /// Reads animation sampler output as Vector4 values: VEC3 (translation, scale) gets w = 0.
+    /// </summary>
+    private Vector4[] ReadAnimationValues(int accessorIndex, int expectedComponents)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components != expectedComponents)
+            throw new InvalidDataException($"glTF: animation accessor {accessorIndex} must have {expectedComponents} components, has {components}.");
+
+        var result = new Vector4[count];
+        for (var i = 0; i < count; i++)
+        {
+            var o = i * components;
+            result[i] = new Vector4(values[o], values[o + 1], values[o + 2], components == 4 ? values[o + 3] : 0f);
+        }
+
+        return result;
+    }
+
+    private Matrix4x4[] ReadMatrices(int accessorIndex)
+    {
+        var v = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components != 16)
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} must be MAT4.");
+
+        var result = new Matrix4x4[count];
+        for (var i = 0; i < count; i++)
+        {
+            // Column-major for column vectors = row-major for row vectors (see GetLocalTransform).
+            var o = i * 16;
+            result[i] = new Matrix4x4(
+                v[o], v[o + 1], v[o + 2], v[o + 3],
+                v[o + 4], v[o + 5], v[o + 6], v[o + 7],
+                v[o + 8], v[o + 9], v[o + 10], v[o + 11],
+                v[o + 12], v[o + 13], v[o + 14], v[o + 15]);
+        }
+
+        return result;
+    }
+
     private Vector4[] ReadColors(int accessorIndex)
     {
         var values = ReadAccessor(accessorIndex, out var components, out var count);
@@ -647,7 +969,9 @@ internal sealed class GltfMeshLoader
             "VEC2" => 2,
             "VEC3" => 3,
             "VEC4" => 4,
-            var type => throw new NotSupportedException($"glTF: accessor type {type} is not supported for vertex data (accessor {accessorIndex}).")
+            // MAT4 needs no column padding (only MAT2/MAT3 with 1 or 2 byte components do).
+            "MAT4" => 16,
+            var type => throw new NotSupportedException($"glTF: accessor type {type} is not supported (accessor {accessorIndex}).")
         };
 
         return accessor;

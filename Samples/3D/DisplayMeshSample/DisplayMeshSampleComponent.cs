@@ -1,16 +1,16 @@
 using System.Numerics;
+using SamplesCommon;
 using Ssit.CrossX2.Framework;
 using Ssit.CrossX2.Framework.Content;
-using Ssit.CrossX2.Framework.Core;
 using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Lighting;
 using Ssit.CrossX2.Framework.Graphics.Meshes;
 
 namespace DisplayMeshSample;
 
-public class DisplayMeshSampleComponent(IRenderer renderer, IContentManager contentManager): IAppComponent
+public class DisplayMeshSampleComponent(SampleServices services): SampleComponent(services)
 {
-    private const string MeshPath = "assets:/Resources/Rusty_Broken_Blade.glb";
+    private const string MeshPath = "embedded:/Resources/Rusty_Broken_Blade.glb";
 
     // Largest side of the mesh after fitting, in world units.
     private const float DisplaySize = 3f;
@@ -19,9 +19,11 @@ public class DisplayMeshSampleComponent(IRenderer renderer, IContentManager cont
     private ResourceHandle<Mesh>? _mesh;
     private Matrix4x4 _fitTransform = Matrix4x4.Identity;
 
-    public void Initialize()
+    protected override string Title => "Display Mesh";
+
+    protected override void OnInitialize()
     {
-        _mesh = contentManager.Get<Mesh>(MeshPath);
+        _mesh = Services.ContentManager.Get<Mesh>(MeshPath);
 
         // Center the model at the origin and scale it to DisplaySize, whatever units the file uses.
         var bounds = _mesh.Resource.Bounds;
@@ -31,17 +33,15 @@ public class DisplayMeshSampleComponent(IRenderer renderer, IContentManager cont
         _fitTransform = Matrix4x4.CreateTranslation(-bounds.Center) * Matrix4x4.CreateScale(scale);
     }
 
-    public void SetActive(bool active)
-    {
-    }
-
-    public void Update(float dt)
+    protected override void OnUpdate(float dt)
     {
         _rotation += dt;
     }
 
-    public void Draw()
+    protected override void OnDraw()
     {
+        var renderer = Services.Renderer;
+
         renderer.Clear(RgbaColor.Black);
 
         if (_mesh is null)
@@ -70,7 +70,7 @@ public class DisplayMeshSampleComponent(IRenderer renderer, IContentManager cont
         renderer.StateManager.RestoreState();
     }
 
-    public void Dispose()
+    protected override void OnDispose()
     {
         _mesh?.Dispose();
         _mesh = null;

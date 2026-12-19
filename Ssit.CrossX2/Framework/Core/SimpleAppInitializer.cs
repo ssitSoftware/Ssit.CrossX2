@@ -13,24 +13,34 @@ public class SimpleAppInitializer<TComponent>(string title): IAppInitializer whe
     private Action<IRenderHostParameters> _onHostParameters;
     private Action<IIoCContainerBuilder> _servicesRegistrar;
 
-    public void WithRenderHostParameters(Action<IRenderHostParameters> onHostParameters) => _onHostParameters = onHostParameters;
-    public void WithServicesRegistrar(Action<IIoCContainerBuilder> serviceRegistrar) => _servicesRegistrar = serviceRegistrar;
+    public SimpleAppInitializer<TComponent> WithRenderHostParameters(Action<IRenderHostParameters> onHostParameters)
+    {
+        _onHostParameters = onHostParameters;
+        return this;
+    }
+
+    public SimpleAppInitializer<TComponent> WithServicesRegistrar(Action<IIoCContainerBuilder> serviceRegistrar)
+    {
+        _servicesRegistrar = serviceRegistrar;
+        return this;
+    }
 
     public void RegisterServices(IIoCContainerBuilder builder)
     {
-        // EmbeddedFilesProvider appends the "." separator itself.
-        var assetsPrefix = typeof(TComponent).Assembly.GetName().Name + ".Assets";
-
-        var assetsProvider =
-            new AggregatedFilesProvider()
-                .AddProvider("assets:", new EmbeddedFilesProvider(typeof(TComponent).Assembly, assetsPrefix))
-                .AddProvider("bundle:", new BundleFilesProvider());
-        
         builder
-            .WithInstance<IFilesProvider>(assetsProvider)
             .WithPostBuildDelegate<IPointingDevices>(pd => pd.Mode = PointingDevicesMode.Mouse);
         
         _servicesRegistrar?.Invoke(builder);
+
+        if (!builder.IsRegistered(typeof(IFilesProvider)))
+        {
+            var assetsProvider =
+                new AggregatedFilesProvider()
+                    .AddProvider("embedded:", new EmbeddedFilesProvider(typeof(TComponent).Assembly))
+                    .AddProvider("bundle:", new BundleFilesProvider());
+
+            builder.WithInstance<IFilesProvider>(assetsProvider);
+        }
         
         if (!builder.IsRegistered(typeof(IFileStorage)))
         {

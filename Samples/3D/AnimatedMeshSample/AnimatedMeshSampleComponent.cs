@@ -1,27 +1,49 @@
 using System.Numerics;
+using SamplesCommon;
 using Ssit.CrossX2.Framework;
 using Ssit.CrossX2.Framework.Content;
-using Ssit.CrossX2.Framework.Core;
 using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Lighting;
 using Ssit.CrossX2.Framework.Graphics.Meshes;
+using Ssit.CrossX2.Framework.Input;
 
 namespace AnimatedMeshSample;
 
-public class AnimatedMeshSampleComponent(IRenderer renderer, IContentManager contentManager): IAppComponent
+/// <summary>
+/// Skinned, animated glTF character playing a single sequence. Space pauses the turntable.
+/// </summary>
+public class AnimatedMeshSampleComponent(SampleServices services)
+    : SampleComponent(services), IMeshAnimator.IHandler
 {
-    private const string MeshPath = "assets:/Resources/Rusty_Broken_Blade.glb";
+    private const string MeshPath = "bundle:/Wraith_Animated.glb";
+    private const string StartSequence = "idle";
 
     // Largest side of the mesh after fitting, in world units.
     private const float DisplaySize = 3f;
 
     private float _rotation;
+    private bool _rotate = true;
+
     private ResourceHandle<Mesh>? _mesh;
+    private IMeshAnimator? _animator;
     private Matrix4x4 _fitTransform = Matrix4x4.Identity;
 
-    public void Initialize()
+    protected override string Title => "Animated Mesh";
+    protected override string Help => "Space: pause turntable\nLeft/Right: rotate turntable";
+
+    protected override void OnInitialize()
     {
-        _mesh = contentManager.Get<Mesh>(MeshPath);
+        _mesh = Services.ContentManager.Get<Mesh>(MeshPath);
+
+        _animator = Services.Container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters { Mesh = _mesh.Resource });
+        _animator!.BlendDuration = 0.25f;
+        _animator.Handler = this;
+
+        if (_animator.Sequences.Count > 0)
+        {
+            var sequence = _animator.Sequences.Contains(StartSequence) ? StartSequence : _animator.Sequences[0];
+            _animator.SetSequence(sequence);
+        }
 
         // Center the model at the origin and scale it to DisplaySize, whatever units the file uses.
         var bounds = _mesh.Resource.Bounds;
@@ -31,47 +53,68 @@ public class AnimatedMeshSampleComponent(IRenderer renderer, IContentManager con
         _fitTransform = Matrix4x4.CreateTranslation(-bounds.Center) * Matrix4x4.CreateScale(scale);
     }
 
-    public void SetActive(bool active)
+    protected override void OnUpdate(float dt)
     {
+        if (_animator is null)
+            return;
+
+        if (Services.Keyboard.GetKey(Key.Space) == ButtonState.JustPressed)
+            _rotate = !_rotate;
+
+        if (Services.Keyboard.GetKey(Key.Left).IsDown)
+        {
+            _rotation -= dt * 5;
+        }
+        else if (Services.Keyboard.GetKey(Key.Right).IsDown)
+        {
+            _rotation += dt * 5;
+        }
+        else if (_rotate)
+            _rotation += dt * 0.5f;
+
+        _animator.Update(dt);
     }
 
-    public void Update(float dt)
+    protected override void OnDraw()
     {
-        _rotation += dt;
-    }
+        var renderer = Services.Renderer;
 
-    public void Draw()
-    {
         renderer.Clear(RgbaColor.Black);
 
-        if (_mesh is null)
+        if (_animator is null)
             return;
-        
+
         renderer.StateManager.SaveState();
 
         renderer.LightingManager.EnableLighting(true);
-        renderer.LightingManager.SetAmbientLight(new RgbaColor(64, 64, 64));
+        if (renderer.CurrentPass == RenderPass.Glow)
+        {
+            renderer.LightingManager.SetAmbientLight(RgbaColor.White);
+        }
+        else
+        {
+            renderer.LightingManager.SetAmbientLight(new RgbaColor(24, 16, 32));
+            renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.LightYellow, 1f, new Vector3(0, -5, -5))]);
+        }
 
-        // Lights are in world space; the mesh rotates through them.
-        renderer.LightingManager.SetPointLights([
-            new PointLight(new Vector3(1.5f, 1f, 2f), 5f, RgbaColor.Orange, 1.5f)
-        ]);
-        renderer.LightingManager.SetSpotLights([
-            new SpotLight3D(new Vector3(-3f, 2f, 3f), new Vector3(3f, -1.5f, -3f), OuterAngle: 25f, InnerAngle: 15f, Radius: 10f, RgbaColor.Cyan, 1.5f)
-        ]);
-        renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.White, 1f, new Vector3(0, -5, -5))]);
-        
         renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 1, 5), Vector3.Zero);
         renderer.StateManager.SetTextureFilter(TextureFilter.Linear);
 
-        // Fit first (center + scale), then spin around the world Y axis.
-        renderer.DrawMesh(_mesh.Resource, _fitTransform * Matrix4x4.CreateRotationY(_rotation));
+        // Fit first (center + scale), then spin around the world Y axis. The animator supplies the pose,
+        // the render queue skins the mesh on the GPU.
+        renderer.DrawMesh(_animator, _fitTransform * Matrix4x4.CreateRotationY(_rotation));
 
         renderer.StateManager.RestoreState();
     }
 
-    public void Dispose()
+    public void OnSequenceFinished(IMeshAnimator animator, string sequenceName)
     {
+        // Looping sequences just start over; nothing to do here. A game would switch e.g. from "hit" back to "idle".
+    }
+
+    protected override void OnDispose()
+    {
+        _animator = null;
         _mesh?.Dispose();
         _mesh = null;
     }

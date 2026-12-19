@@ -1,4 +1,4 @@
-﻿using Ssit.CrossX2.Framework.Core;
+﻿using SamplesCommon;
 using Triangle3DSample;
 
-AppRunner.Run(new SimpleAppInitializer<Triangle3DSampleComponent>("CrossX2: Triangle 3D Sample"));
+SampleRunner.Run<Triangle3DSampleComponent>();

@@ -315,7 +315,7 @@ public static class MapRenderer
             {
                 foreach (var segment in tiles.segments)
                 {
-                    renderer.RenderQueue.PushVertices(PrimitiveType.Triangles, segment.VertexBuffer, segment.Start, segment.Count, segment.Texture.Resource);
+                    renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Triangles, segment.VertexBuffer, segment.Start, segment.Count, segment.Texture.Resource);
                 }
             }
         }

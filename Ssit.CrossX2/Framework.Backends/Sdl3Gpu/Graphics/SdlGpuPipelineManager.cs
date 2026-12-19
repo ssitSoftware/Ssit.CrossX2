@@ -11,10 +11,11 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
     private const byte Texture = 2;
     private const byte Lines = 4;
     private const byte Mesh3D = 8;
+    private const byte Skinned = 16;
 
     private readonly Dictionary<byte, ISdlGpuPipeline> _pipelines = new();
 
-    public ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType)
+    public ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType, bool skinned = false)
     {
         var manager = (LightingManager)renderer.LightingManager;
 
@@ -26,9 +27,20 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
             // (built-in white texture when none is given), so only the primitive type matters.
             type = Mesh3D;
             if (primitiveType == PrimitiveType.Lines) type |= Lines;
+
+            if (skinned)
+            {
+                if (primitiveType == PrimitiveType.Lines)
+                    throw new NotSupportedException("Skinned meshes can be drawn only as triangles.");
+
+                type |= Skinned;
+            }
         }
         else
         {
+            if (skinned)
+                throw new InvalidOperationException("Skinned meshes can be drawn only in 3D mode - call Set3DRendering first.");
+
             if (texturedRendering) type |= Texture;
             if (manager.LightingEnabled) type |= Lighting;
             if (primitiveType == PrimitiveType.Lines) type |= Lines;
@@ -69,6 +81,9 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
 
             case Mesh3D | Lines:
                 return ioCContainer.IoCConstruct<SdlGpuMesh3DPipeline>(SDL_GPUPrimitiveType.SDL_GPU_PRIMITIVETYPE_LINELIST);
+
+            case Mesh3D | Skinned:
+                return ioCContainer.IoCConstruct<SdlGpuSkinnedMesh3DPipeline>();
         }
 
         return null;
