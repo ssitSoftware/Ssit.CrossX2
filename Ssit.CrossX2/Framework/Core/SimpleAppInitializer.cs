@@ -18,7 +18,8 @@ public class SimpleAppInitializer<TComponent>(string title): IAppInitializer whe
 
     public void RegisterServices(IIoCContainerBuilder builder)
     {
-        var assetsPrefix = typeof(TComponent).Assembly.GetName().Name + ".Assets.";
+        // EmbeddedFilesProvider appends the "." separator itself.
+        var assetsPrefix = typeof(TComponent).Assembly.GetName().Name + ".Assets";
 
         var assetsProvider =
             new AggregatedFilesProvider()

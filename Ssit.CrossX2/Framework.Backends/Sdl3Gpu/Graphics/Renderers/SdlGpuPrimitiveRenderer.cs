@@ -12,6 +12,60 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
 
     internal void RenderVertices(PrimitiveType type, VertexComponents components, SDL_GPUBuffer* sdlBuffer, int start, int count, ITexture texture = null)
     {
+        var renderPass = BindPipeline(type, components, texture);
+
+        int strideBytes = GpuVertexLayout.GetStrideBytes(components);
+
+        var vertexBufferBinding = new SDL_GPUBufferBinding
+        {
+            buffer = sdlBuffer,
+            offset = (uint)(start * strideBytes),
+        };
+
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBufferBinding, 1);
+        SDL_DrawGPUPrimitives(renderPass, (uint)count, 1, 0, 0);
+    }
+
+    internal void RenderMesh(IMeshObject mesh, ITexture texture = null)
+    {
+        if (mesh is not SdlGpuMeshObject sdlMesh)
+        {
+            throw new ArgumentException($"{nameof(mesh)} must be a {nameof(SdlGpuMeshObject)}", nameof(mesh));
+        }
+
+        if (sdlMesh.VertexBufferHandle == null || sdlMesh.IndexBufferHandle == null)
+        {
+            throw new ObjectDisposedException(nameof(mesh));
+        }
+
+        if (!renderer.RenderStateProvider.Render3D)
+        {
+            throw new InvalidOperationException("Meshes can be drawn only in 3D mode - call Set3DRendering first.");
+        }
+
+        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture);
+
+        var vertexBufferBinding = new SDL_GPUBufferBinding
+        {
+            buffer = sdlMesh.VertexBufferHandle,
+            offset = 0,
+        };
+        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBufferBinding, 1);
+
+        var indexBufferBinding = new SDL_GPUBufferBinding
+        {
+            buffer = sdlMesh.IndexBufferHandle,
+            offset = 0,
+        };
+        SDL_BindGPUIndexBuffer(renderPass, &indexBufferBinding, SDL_GPUIndexElementSize.SDL_GPU_INDEXELEMENTSIZE_32BIT);
+        SDL_DrawGPUIndexedPrimitives(renderPass, (uint)sdlMesh.IndexCount, 1, 0, 0, 0);
+    }
+
+    /// <summary>
+    /// Validates the draw, binds the pipeline with its textures and uniforms and returns the render pass to draw in.
+    /// </summary>
+    private SDL_GPURenderPass* BindPipeline(PrimitiveType type, VertexComponents components, ITexture texture)
+    {
         if (texture is ISdlGpuTexture sdlTexture)
         {
             _sdlGpuTextures[0] = sdlTexture.GetMap(TextureMaps.Diffuse);
@@ -51,17 +105,8 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         var transform = render3D ? stateProvider.Transform * stateProvider.ViewProjection : stateProvider.Transform;
         
         pipeline.Bind(commandBuffer, renderPass, _sdlGpuTextures, transform);
-        
-        int strideBytes = GpuVertexLayout.GetStrideBytes(components);
 
-        var vertexBufferBinding = new SDL_GPUBufferBinding
-        {
-            buffer = sdlBuffer,
-            offset = (uint)(start * strideBytes),
-        };
-
-        SDL_BindGPUVertexBuffers(renderPass, 0, &vertexBufferBinding, 1);
-        SDL_DrawGPUPrimitives(renderPass, (uint)count, 1, 0, 0);
+        return renderPass;
     }
     
     public void RenderVertices(PrimitiveType type, IVertexBuffer vertices, int start, int count, ITexture texture = null)

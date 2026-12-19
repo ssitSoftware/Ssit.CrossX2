@@ -5,9 +5,9 @@ using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Lighting;
 using Ssit.CrossX2.Framework.IoC;
 
-namespace AnimatedMeshSample.App;
+namespace Triangle3DSample;
 
-public class AnimatedMeshSampleComponent(IRenderer renderer, IIoCContainer container): IAppComponent
+public class Triangle3DSampleComponent(IRenderer renderer, IIoCContainer container): IAppComponent
 {
     private float _rotation;
     private IVertexBuffer _vertexBuffer;

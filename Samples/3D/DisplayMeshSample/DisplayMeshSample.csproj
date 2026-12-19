@@ -8,11 +8,12 @@
     </PropertyGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\..\Ssit.CrossX2\Ssit.CrossX2.csproj" />
+      <ProjectReference Include="..\..\..\Ssit.CrossX2\Ssit.CrossX2.csproj" />
     </ItemGroup>
 
     <ItemGroup>
-      <None Remove="Resources\Wraith_Animated.glb" />
+      <!-- Served by SimpleAppInitializer's "assets:" drive as assets:/Resources/<file> -->
+      <EmbeddedResource Include="Resources\*.glb" LogicalName="DisplayMeshSample.Assets.Resources.%(Filename)%(Extension)" />
     </ItemGroup>
 
 </Project>

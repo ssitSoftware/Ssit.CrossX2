@@ -58,6 +58,7 @@ internal static class AppRunnerSdl
             .WithSingleton<ISmartTextRenderer, SmartTextRenderer>()
             .WithSingleton<IAppTimer, AppTimer>()
             .WithImplementation<ITexture, SdlGpuTexture>()
+            .WithImplementation<IMeshObject, SdlGpuMeshObject>()
             .WithImplementation<ICrtSimEffect, CrtSimEffect>()
             .WithImplementation<IGlowEffect, GlowEffect>()
             .WithImplementation<ISharpScaleEffect, SharpScaleEffect>()

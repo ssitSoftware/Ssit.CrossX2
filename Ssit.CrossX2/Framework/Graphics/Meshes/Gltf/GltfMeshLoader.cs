@@ -1,0 +1,752 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+using Newtonsoft.Json.Linq;
+using Ssit.CrossX2.Framework.Graphics.Misc;
+using Ssit.CrossX2.Framework.IO;
+using Ssit.CrossX2.Framework.IoC;
+
+namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
+
+/// <summary>
+/// Loads static <see cref="Mesh"/> resources from glTF 2.0: binary .glb files and .gltf files
+/// (with embedded data URIs or buffers/images next to the file).
+/// <para>
+/// Supported: node hierarchy (matrix or TRS) of the default scene, triangle primitives (lists, strips, fans),
+/// POSITION, NORMAL (flat normals are generated when missing), TEXCOORD_n, COLOR_0, float and quantized
+/// (normalized or integer) attributes, base color factor (baked into vertex colors), base color texture
+/// and emissive texture (used as the glow map).
+/// </para>
+/// <para>
+/// Not supported yet: skins, morph targets, animations, sparse accessors, point/line primitives,
+/// texture transforms, double-sided and alpha-mode material flags, Draco/meshopt compressed geometry.
+/// </para>
+/// </summary>
+internal sealed class GltfMeshLoader
+{
+    private const uint GlbMagic = 0x46546C67;     // "glTF"
+    private const uint GlbChunkJson = 0x4E4F534A; // "JSON"
+    private const uint GlbChunkBin = 0x004E4942;  // "BIN\0"
+
+    private const int ModeTriangles = 4;
+    private const int ModeTriangleStrip = 5;
+    private const int ModeTriangleFan = 6;
+
+    private static readonly string[] UnsupportedRequiredExtensions =
+    [
+        "KHR_draco_mesh_compression",
+        "EXT_meshopt_compression",
+        "KHR_texture_basisu"
+    ];
+
+    private readonly JObject _root;
+    private readonly ArraySegment<byte> _glbBinary;
+    private readonly string _directory;
+    private readonly IFilesProvider _filesProvider;
+    private readonly IIoCContainer _container;
+
+    private readonly Dictionary<int, ArraySegment<byte>> _buffers = new();
+    private readonly Dictionary<int, ITexture> _materialTextures = new();
+    private readonly Dictionary<int, List<PrimitiveData>> _meshPrimitives = new();
+
+    private readonly List<IMeshObject> _createdMeshObjects = new();
+    private readonly List<ITexture> _createdTextures = new();
+    private readonly List<MeshPart> _parts = new();
+
+    private Vector3 _boundsMin = new(float.MaxValue);
+    private Vector3 _boundsMax = new(float.MinValue);
+
+    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, ITexture Texture, Vector3[] Positions);
+
+    private GltfMeshLoader(JObject root, ArraySegment<byte> glbBinary, string directory, IFilesProvider filesProvider, IIoCContainer container)
+    {
+        _root = root;
+        _glbBinary = glbBinary;
+        _directory = directory;
+        _filesProvider = filesProvider;
+        _container = container;
+    }
+
+    /// <summary>
+    /// Loads a mesh from a .glb or .gltf file. The format is detected from the file content.
+    /// </summary>
+    public static Mesh Load(string path, IFilesProvider filesProvider, IIoCContainer container)
+    {
+        path = path.TrimEnd('!');
+
+        byte[] data;
+        using (var stream = filesProvider.Open(path))
+        {
+            data = ReadAll(stream);
+        }
+
+        JObject root;
+        var glbBinary = default(ArraySegment<byte>);
+
+        if (data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data) == GlbMagic)
+        {
+            (root, glbBinary) = ParseGlb(data, path);
+        }
+        else
+        {
+            root = ParseJson(data, 0, data.Length);
+        }
+
+        var slash = path.LastIndexOf('/');
+        var directory = slash >= 0 ? path[..slash] : string.Empty;
+
+        return new GltfMeshLoader(root, glbBinary, directory, filesProvider, container).Build(path);
+    }
+
+    private Mesh Build(string path)
+    {
+        var version = (string)_root["asset"]?["version"];
+        if (version is null || !version.StartsWith("2."))
+            throw new NotSupportedException($"glTF '{path}': only glTF 2.x is supported (asset version '{version}').");
+
+        if (_root["extensionsRequired"] is JArray required)
+        {
+            foreach (var extension in required.Select(e => (string)e))
+            {
+                if (UnsupportedRequiredExtensions.Contains(extension))
+                    throw new NotSupportedException($"glTF '{path}': required extension {extension} is not supported.");
+            }
+        }
+
+        try
+        {
+            foreach (var nodeIndex in GetRootNodes())
+            {
+                AddNode(nodeIndex, Matrix4x4.Identity, 0);
+            }
+
+            var bounds = _parts.Count > 0 ? new MeshBounds(_boundsMin, _boundsMax) : default;
+            return new Mesh(_parts, _createdMeshObjects, _createdTextures, bounds);
+        }
+        catch
+        {
+            foreach (var meshObject in _createdMeshObjects) meshObject.Dispose();
+            foreach (var texture in _createdTextures) texture.Dispose();
+            throw;
+        }
+    }
+
+    // ---------------------------------------------------------------- scene graph
+
+    private IEnumerable<int> GetRootNodes()
+    {
+        var nodes = _root["nodes"] as JArray;
+        if (nodes is null)
+            return [];
+
+        var scenes = _root["scenes"] as JArray;
+        var sceneIndex = (int?)_root["scene"] ?? 0;
+
+        if (scenes is not null && sceneIndex < scenes.Count && scenes[sceneIndex]["nodes"] is JArray sceneNodes)
+            return sceneNodes.Select(n => (int)n).ToArray();
+
+        // No scene: every node that is nobody's child is a root.
+        var children = new HashSet<int>(nodes
+            .Select(n => n["children"] as JArray)
+            .Where(c => c is not null)
+            .SelectMany(c => c.Select(i => (int)i)));
+
+        return Enumerable.Range(0, nodes.Count).Where(i => !children.Contains(i)).ToArray();
+    }
+
+    private void AddNode(int nodeIndex, Matrix4x4 parentTransform, int depth)
+    {
+        // Valid glTF is a forest; the depth limit guards against cyclic (invalid) files.
+        if (depth > 256)
+            throw new InvalidDataException("glTF: node hierarchy is too deep or cyclic.");
+
+        var node = (JObject)_root["nodes"][nodeIndex];
+
+        // System.Numerics uses row vectors: local first, then parent.
+        var transform = GetLocalTransform(node) * parentTransform;
+
+        if ((int?)node["mesh"] is { } meshIndex)
+        {
+            foreach (var primitive in GetMeshPrimitives(meshIndex))
+            {
+                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.Texture, transform));
+                ExtendBounds(primitive.Positions, transform);
+            }
+        }
+
+        if (node["children"] is JArray children)
+        {
+            foreach (var child in children)
+            {
+                AddNode((int)child, transform, depth + 1);
+            }
+        }
+    }
+
+    private static Matrix4x4 GetLocalTransform(JObject node)
+    {
+        if (node["matrix"] is JArray m && m.Count == 16)
+        {
+            // glTF stores column-major matrices for column vectors; read in order they are exactly
+            // the row-major, row-vector matrix System.Numerics expects (translation lands in M41..M43).
+            return new Matrix4x4(
+                (float)m[0], (float)m[1], (float)m[2], (float)m[3],
+                (float)m[4], (float)m[5], (float)m[6], (float)m[7],
+                (float)m[8], (float)m[9], (float)m[10], (float)m[11],
+                (float)m[12], (float)m[13], (float)m[14], (float)m[15]);
+        }
+
+        var translation = node["translation"] is JArray t ? new Vector3((float)t[0], (float)t[1], (float)t[2]) : Vector3.Zero;
+        var rotation = node["rotation"] is JArray r ? new Quaternion((float)r[0], (float)r[1], (float)r[2], (float)r[3]) : Quaternion.Identity;
+        var scale = node["scale"] is JArray s ? new Vector3((float)s[0], (float)s[1], (float)s[2]) : Vector3.One;
+
+        return Matrix4x4.CreateScale(scale) * Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(translation);
+    }
+
+    private void ExtendBounds(Vector3[] positions, Matrix4x4 transform)
+    {
+        foreach (var position in positions)
+        {
+            var p = Vector3.Transform(position, transform);
+            _boundsMin = Vector3.Min(_boundsMin, p);
+            _boundsMax = Vector3.Max(_boundsMax, p);
+        }
+    }
+
+    // ---------------------------------------------------------------- meshes
+
+    private List<PrimitiveData> GetMeshPrimitives(int meshIndex)
+    {
+        // Meshes used by several nodes share their GPU objects.
+        if (_meshPrimitives.TryGetValue(meshIndex, out var cached))
+            return cached;
+
+        var mesh = (JObject)_root["meshes"][meshIndex];
+        var meshName = (string)mesh["name"];
+        var result = new List<PrimitiveData>();
+
+        if (mesh["primitives"] is JArray primitives)
+        {
+            foreach (var primitive in primitives.Cast<JObject>())
+            {
+                var data = CreatePrimitive(primitive, meshName);
+                if (data is not null)
+                    result.Add(data);
+            }
+        }
+
+        _meshPrimitives[meshIndex] = result;
+        return result;
+    }
+
+    private PrimitiveData CreatePrimitive(JObject primitive, string meshName)
+    {
+        var mode = (int?)primitive["mode"] ?? ModeTriangles;
+
+        // Points and lines are not supported by the mesh pipeline.
+        if (mode is not (ModeTriangles or ModeTriangleStrip or ModeTriangleFan))
+            return null;
+
+        var attributes = primitive["attributes"] as JObject
+                         ?? throw new InvalidDataException("glTF: primitive has no attributes.");
+
+        var positionAccessor = (int?)attributes["POSITION"]
+                               ?? throw new InvalidDataException("glTF: primitive has no POSITION attribute.");
+
+        var materialIndex = (int?)primitive["material"];
+        var material = materialIndex is { } mi ? (JObject)_root["materials"][mi] : null;
+
+        var positions = ReadVectors3(positionAccessor);
+        var vertexCount = positions.Length;
+
+        var normals = (int?)attributes["NORMAL"] is { } normalAccessor ? ReadVectors3(normalAccessor) : null;
+
+        // UV set used by the base color texture (TEXCOORD_0 by default).
+        var uvSet = (int?)material?["pbrMetallicRoughness"]?["baseColorTexture"]?["texCoord"] ?? 0;
+        var uvs = (int?)attributes[$"TEXCOORD_{uvSet}"] is { } uvAccessor ? ReadVectors2(uvAccessor) : null;
+
+        var colors = (int?)attributes["COLOR_0"] is { } colorAccessor ? ReadColors(colorAccessor) : null;
+
+        CheckCount(normals?.Length, vertexCount, "NORMAL");
+        CheckCount(uvs?.Length, vertexCount, "TEXCOORD");
+        CheckCount(colors?.Length, vertexCount, "COLOR_0");
+
+        var sourceIndices = (int?)primitive["indices"] is { } indexAccessor
+            ? ReadIndices(indexAccessor)
+            : Enumerable.Range(0, vertexCount).Select(i => (uint)i).ToArray();
+
+        foreach (var index in sourceIndices)
+        {
+            if (index >= vertexCount)
+                throw new InvalidDataException($"glTF: index {index} is out of range of {vertexCount} vertices.");
+        }
+
+        var indices = ToTriangleList(sourceIndices, mode);
+        if (indices.Length == 0)
+            return null;
+
+        var baseColor = GetBaseColorFactor(material);
+
+        var vertices = new VertexPcnt[vertexCount];
+
+        for (var i = 0; i < vertexCount; i++)
+        {
+            // glTF: COLOR_0 multiplies the base color. Colors are premultiplied, like the loaded textures.
+            var color = (colors?[i] ?? Vector4.One) * baseColor;
+
+            vertices[i] = new VertexPcnt(
+                positions[i],
+                ToPremultipliedColor(color),
+                normals?[i] ?? Vector3.UnitY,
+                uvs?[i] ?? Vector2.Zero);
+        }
+
+        if (normals is null)
+        {
+            // Spec: without normals, flat normals must be used - every triangle gets its own vertices.
+            (vertices, indices) = ExpandWithFlatNormals(vertices, indices);
+        }
+
+        var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
+        {
+            Vertices = vertices,
+            Indices = indices
+        });
+        _createdMeshObjects.Add(meshObject);
+
+        var texture = materialIndex is { } index2 ? GetMaterialTexture(index2) : null;
+
+        return new PrimitiveData(meshName, meshObject, texture, positions);
+    }
+
+    private static void CheckCount(int? count, int vertexCount, string attribute)
+    {
+        if (count is { } c && c != vertexCount)
+            throw new InvalidDataException($"glTF: {attribute} has {c} elements, POSITION has {vertexCount}.");
+    }
+
+    private static uint[] ToTriangleList(uint[] indices, int mode)
+    {
+        switch (mode)
+        {
+            case ModeTriangles:
+                return indices.Length % 3 == 0 ? indices : indices[..(indices.Length - indices.Length % 3)];
+
+            case ModeTriangleStrip:
+            {
+                var count = Math.Max(indices.Length - 2, 0);
+                var result = new uint[count * 3];
+
+                for (var i = 0; i < count; i++)
+                {
+                    // Every other triangle is flipped to keep the winding consistent.
+                    result[i * 3] = indices[i];
+                    result[i * 3 + 1] = indices[i + 1 + i % 2];
+                    result[i * 3 + 2] = indices[i + 2 - i % 2];
+                }
+
+                return result;
+            }
+
+            case ModeTriangleFan:
+            {
+                var count = Math.Max(indices.Length - 2, 0);
+                var result = new uint[count * 3];
+
+                for (var i = 0; i < count; i++)
+                {
+                    result[i * 3] = indices[i + 1];
+                    result[i * 3 + 1] = indices[i + 2];
+                    result[i * 3 + 2] = indices[0];
+                }
+
+                return result;
+            }
+
+            default:
+                return [];
+        }
+    }
+
+    private static (VertexPcnt[] Vertices, uint[] Indices) ExpandWithFlatNormals(VertexPcnt[] vertices, uint[] indices)
+    {
+        var expanded = new VertexPcnt[indices.Length];
+        var sequential = new uint[indices.Length];
+
+        for (var i = 0; i < indices.Length; i += 3)
+        {
+            var a = vertices[indices[i]];
+            var b = vertices[indices[i + 1]];
+            var c = vertices[indices[i + 2]];
+
+            var cross = Vector3.Cross(b.Position - a.Position, c.Position - a.Position);
+            var normal = cross.LengthSquared() > 1e-20f ? Vector3.Normalize(cross) : Vector3.UnitY;
+
+            a.Normal = normal;
+            b.Normal = normal;
+            c.Normal = normal;
+
+            expanded[i] = a;
+            expanded[i + 1] = b;
+            expanded[i + 2] = c;
+
+            sequential[i] = (uint)i;
+            sequential[i + 1] = (uint)(i + 1);
+            sequential[i + 2] = (uint)(i + 2);
+        }
+
+        return (expanded, sequential);
+    }
+
+    private static RgbaColor ToPremultipliedColor(Vector4 color)
+    {
+        var a = Math.Clamp(color.W, 0f, 1f);
+        return new RgbaColor(ToByte(color.X * a), ToByte(color.Y * a), ToByte(color.Z * a), ToByte(a));
+    }
+
+    private static byte ToByte(float value) => (byte)Math.Clamp(MathF.Round(value * 255f), 0f, 255f);
+
+    // ---------------------------------------------------------------- materials
+
+    private static Vector4 GetBaseColorFactor(JObject material)
+    {
+        if (material?["pbrMetallicRoughness"]?["baseColorFactor"] is JArray f && f.Count == 4)
+            return new Vector4((float)f[0], (float)f[1], (float)f[2], (float)f[3]);
+
+        return Vector4.One;
+    }
+
+    private ITexture GetMaterialTexture(int materialIndex)
+    {
+        if (_materialTextures.TryGetValue(materialIndex, out var cached))
+            return cached;
+
+        var material = (JObject)_root["materials"][materialIndex];
+
+        var baseColorTexture = (int?)material["pbrMetallicRoughness"]?["baseColorTexture"]?["index"];
+
+        // The emissive texture only emits when the emissive factor is not black (its default).
+        var emissiveTexture = (int?)material["emissiveTexture"]?["index"];
+        if (material["emissiveFactor"] is not JArray emissiveFactor || emissiveFactor.All(v => (float)v <= 0f))
+            emissiveTexture = null;
+
+        ITexture texture = null;
+
+        if (baseColorTexture is not null || emissiveTexture is not null)
+        {
+            texture = _container.IoCConstruct<ITexture>(new LoadTextureParameters
+            {
+                DiffuseMapStream = baseColorTexture is { } diffuse ? new MemoryStream(ReadTextureImage(diffuse)) : null,
+                GlowMapStream = emissiveTexture is { } glow ? new MemoryStream(ReadTextureImage(glow)) : null,
+            });
+            _createdTextures.Add(texture);
+        }
+
+        _materialTextures[materialIndex] = texture;
+        return texture;
+    }
+
+    private byte[] ReadTextureImage(int textureIndex)
+    {
+        var texture = (JObject)_root["textures"][textureIndex];
+
+        // Image formats added by extensions (e.g. EXT_texture_webp) keep their image index in the extension object.
+        var source = (int?)texture["source"]
+                     ?? (texture["extensions"] as JObject)?.Properties()
+                         .Select(p => (int?)p.Value["source"])
+                         .FirstOrDefault(s => s is not null)
+                     ?? throw new InvalidDataException($"glTF: texture {textureIndex} has no image source.");
+
+        var image = (JObject)_root["images"][source];
+
+        if ((int?)image["bufferView"] is { } bufferView)
+            return GetBufferView(bufferView, out _).ToArray();
+
+        var uri = (string)image["uri"] ?? throw new InvalidDataException($"glTF: image {source} has neither bufferView nor uri.");
+        return ReadUri(uri).ToArray();
+    }
+
+    // ---------------------------------------------------------------- buffers and accessors
+
+    private ArraySegment<byte> GetBuffer(int bufferIndex)
+    {
+        if (_buffers.TryGetValue(bufferIndex, out var cached))
+            return cached;
+
+        var buffer = (JObject)_root["buffers"][bufferIndex];
+        var uri = (string)buffer["uri"];
+
+        ArraySegment<byte> data;
+
+        if (uri is null)
+        {
+            // The first buffer without uri is the GLB binary chunk.
+            if (_glbBinary.Array is null)
+                throw new InvalidDataException($"glTF: buffer {bufferIndex} has no uri and there is no GLB binary chunk.");
+            data = _glbBinary;
+        }
+        else
+        {
+            data = ReadUri(uri);
+        }
+
+        var byteLength = (int?)buffer["byteLength"] ?? data.Count;
+        if (byteLength > data.Count)
+            throw new InvalidDataException($"glTF: buffer {bufferIndex} is {data.Count} bytes, expected {byteLength}.");
+
+        data = data.Slice(0, byteLength);
+        _buffers[bufferIndex] = data;
+        return data;
+    }
+
+    private ArraySegment<byte> GetBufferView(int bufferViewIndex, out int byteStride)
+    {
+        var view = (JObject)_root["bufferViews"][bufferViewIndex];
+        var buffer = GetBuffer((int)view["buffer"]);
+
+        var offset = (int?)view["byteOffset"] ?? 0;
+        var length = (int)view["byteLength"];
+        byteStride = (int?)view["byteStride"] ?? 0;
+
+        if (offset < 0 || length < 0 || offset + length > buffer.Count)
+            throw new InvalidDataException($"glTF: buffer view {bufferViewIndex} is out of its buffer range.");
+
+        return buffer.Slice(offset, length);
+    }
+
+    private ArraySegment<byte> ReadUri(string uri)
+    {
+        if (uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            var comma = uri.IndexOf(',');
+            if (comma < 0 || !uri[..comma].EndsWith(";base64", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException("glTF: only base64 data URIs are supported.");
+
+            return Convert.FromBase64String(uri[(comma + 1)..]);
+        }
+
+        var relative = Uri.UnescapeDataString(uri);
+        var path = _directory.Length > 0 ? _directory + "/" + relative : relative;
+
+        using var stream = _filesProvider.Open(path);
+        return ReadAll(stream);
+    }
+
+    private Vector3[] ReadVectors3(int accessorIndex)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components != 3)
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} must be VEC3.");
+
+        var result = new Vector3[count];
+        for (var i = 0; i < count; i++)
+            result[i] = new Vector3(values[i * 3], values[i * 3 + 1], values[i * 3 + 2]);
+
+        return result;
+    }
+
+    private Vector2[] ReadVectors2(int accessorIndex)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components != 2)
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} must be VEC2.");
+
+        var result = new Vector2[count];
+        for (var i = 0; i < count; i++)
+            result[i] = new Vector2(values[i * 2], values[i * 2 + 1]);
+
+        return result;
+    }
+
+    private Vector4[] ReadColors(int accessorIndex)
+    {
+        var values = ReadAccessor(accessorIndex, out var components, out var count);
+        if (components is not (3 or 4))
+            throw new InvalidDataException($"glTF: color accessor {accessorIndex} must be VEC3 or VEC4.");
+
+        var result = new Vector4[count];
+        for (var i = 0; i < count; i++)
+        {
+            var o = i * components;
+            result[i] = new Vector4(values[o], values[o + 1], values[o + 2], components == 4 ? values[o + 3] : 1f);
+        }
+
+        return result;
+    }
+
+    private uint[] ReadIndices(int accessorIndex)
+    {
+        var accessor = GetAccessor(accessorIndex, out var count, out var components, out var componentType, out _);
+        if (components != 1)
+            throw new InvalidDataException($"glTF: index accessor {accessorIndex} must be SCALAR.");
+
+        var result = new uint[count];
+        if (accessor["bufferView"] is null)
+            return result;
+
+        var (data, offset, stride, componentSize) = GetAccessorData(accessor, accessorIndex, count, components, componentType);
+        var span = data.AsSpan();
+
+        for (var i = 0; i < count; i++)
+        {
+            var element = span.Slice(offset + i * stride, componentSize);
+
+            result[i] = componentType switch
+            {
+                5121 => element[0],
+                5123 => BinaryPrimitives.ReadUInt16LittleEndian(element),
+                5125 => BinaryPrimitives.ReadUInt32LittleEndian(element),
+                _ => throw new InvalidDataException($"glTF: index accessor {accessorIndex} has invalid component type {componentType}.")
+            };
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Reads an accessor as floats (count * components), normalizing integer components when the accessor says so.
+    /// </summary>
+    private float[] ReadAccessor(int accessorIndex, out int components, out int count)
+    {
+        var accessor = GetAccessor(accessorIndex, out count, out components, out var componentType, out var normalized);
+
+        var result = new float[count * components];
+
+        // No buffer view: all components are zero (spec).
+        if (accessor["bufferView"] is null)
+            return result;
+
+        var (data, offset, stride, componentSize) = GetAccessorData(accessor, accessorIndex, count, components, componentType);
+        var span = data.AsSpan();
+
+        for (var i = 0; i < count; i++)
+        {
+            for (var c = 0; c < components; c++)
+            {
+                var element = span.Slice(offset + i * stride + c * componentSize, componentSize);
+                result[i * components + c] = ReadComponent(element, componentType, normalized);
+            }
+        }
+
+        return result;
+    }
+
+    private JObject GetAccessor(int accessorIndex, out int count, out int components, out int componentType, out bool normalized)
+    {
+        var accessor = (JObject)_root["accessors"][accessorIndex];
+
+        if (accessor["sparse"] is not null)
+            throw new NotSupportedException($"glTF: sparse accessors are not supported (accessor {accessorIndex}).");
+
+        count = (int)accessor["count"];
+        componentType = (int)accessor["componentType"];
+        normalized = (bool?)accessor["normalized"] ?? false;
+        components = (string)accessor["type"] switch
+        {
+            "SCALAR" => 1,
+            "VEC2" => 2,
+            "VEC3" => 3,
+            "VEC4" => 4,
+            var type => throw new NotSupportedException($"glTF: accessor type {type} is not supported for vertex data (accessor {accessorIndex}).")
+        };
+
+        return accessor;
+    }
+
+    private (ArraySegment<byte> Data, int Offset, int Stride, int ComponentSize) GetAccessorData(
+        JObject accessor, int accessorIndex, int count, int components, int componentType)
+    {
+        var data = GetBufferView((int)accessor["bufferView"], out var byteStride);
+
+        var componentSize = componentType switch
+        {
+            5120 or 5121 => 1,
+            5122 or 5123 => 2,
+            5125 or 5126 => 4,
+            _ => throw new InvalidDataException($"glTF: accessor {accessorIndex} has invalid component type {componentType}.")
+        };
+
+        var elementSize = componentSize * components;
+        var stride = byteStride > 0 ? byteStride : elementSize;
+        var offset = (int?)accessor["byteOffset"] ?? 0;
+
+        if (count > 0 && (offset < 0 || offset + (long)stride * (count - 1) + elementSize > data.Count))
+            throw new InvalidDataException($"glTF: accessor {accessorIndex} is out of its buffer view range.");
+
+        return (data, offset, stride, componentSize);
+    }
+
+    private static float ReadComponent(ReadOnlySpan<byte> element, int componentType, bool normalized)
+    {
+        return componentType switch
+        {
+            5126 => BinaryPrimitives.ReadSingleLittleEndian(element),
+            5120 => normalized ? MathF.Max((sbyte)element[0] / 127f, -1f) : (sbyte)element[0],
+            5121 => normalized ? element[0] / 255f : element[0],
+            5122 => normalized ? MathF.Max(BinaryPrimitives.ReadInt16LittleEndian(element) / 32767f, -1f) : BinaryPrimitives.ReadInt16LittleEndian(element),
+            5123 => normalized ? BinaryPrimitives.ReadUInt16LittleEndian(element) / 65535f : BinaryPrimitives.ReadUInt16LittleEndian(element),
+            5125 => BinaryPrimitives.ReadUInt32LittleEndian(element),
+            _ => throw new InvalidDataException($"glTF: invalid component type {componentType}.")
+        };
+    }
+
+    // ---------------------------------------------------------------- file parsing
+
+    private static (JObject Root, ArraySegment<byte> Binary) ParseGlb(byte[] data, string path)
+    {
+        if (data.Length < 20)
+            throw new InvalidDataException($"GLB '{path}': file is too short.");
+
+        var version = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(4));
+        if (version != 2)
+            throw new NotSupportedException($"GLB '{path}': container version {version} is not supported.");
+
+        var length = (int)Math.Min(BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8)), (uint)data.Length);
+
+        JObject root = null;
+        var binary = default(ArraySegment<byte>);
+        var offset = 12;
+
+        while (offset + 8 <= length)
+        {
+            var chunkLength = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset));
+            var chunkType = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(offset + 4));
+            offset += 8;
+
+            if (chunkLength > (uint)(length - offset))
+                throw new InvalidDataException($"GLB '{path}': chunk exceeds the file length.");
+
+            if (chunkType == GlbChunkJson && root is null)
+                root = ParseJson(data, offset, (int)chunkLength);
+            else if (chunkType == GlbChunkBin && binary.Array is null)
+                binary = new ArraySegment<byte>(data, offset, (int)chunkLength);
+
+            // Chunks are padded to 4 bytes, the padding is included in chunkLength.
+            offset += (int)chunkLength;
+        }
+
+        return (root ?? throw new InvalidDataException($"GLB '{path}': JSON chunk is missing."), binary);
+    }
+
+    private static JObject ParseJson(byte[] data, int offset, int length)
+    {
+        // Skip a UTF-8 BOM if present.
+        if (length >= 3 && data[offset] == 0xEF && data[offset + 1] == 0xBB && data[offset + 2] == 0xBF)
+        {
+            offset += 3;
+            length -= 3;
+        }
+
+        return JObject.Parse(Encoding.UTF8.GetString(data, offset, length));
+    }
+
+    private static byte[] ReadAll(Stream stream)
+    {
+        if (stream is MemoryStream ms)
+            return ms.ToArray();
+
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+}
