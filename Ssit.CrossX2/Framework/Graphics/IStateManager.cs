@@ -25,7 +25,6 @@ public interface IStateManager
     /// and texture filter) without touching the saved states. Wrap it in <see cref="SaveState"/> / <see cref="RestoreState"/>.
     /// </summary>
     void ResetCurrentState();
-
     /// <summary>
     /// Multiplies the current transform by a uniform scale.
     /// </summary>
@@ -50,4 +49,9 @@ public interface IStateManager
     /// Restricts drawing to clipRect (null removes clipping). By default the rectangle is intersected with the current one.
     /// </summary>
     void SetClipRect(RectangleF? clipRect, bool intersectExisting = true);
+    /// <summary>
+    /// Enables 3D rendering - sets the view projection matrix.
+    /// </summary>
+    /// <param name="viewProjectionMatrix">Matrix to use for 3D rendering as view projection transform.</param>
+    void Set3DRendering(Matrix4x4 viewProjectionMatrix);
 }

@@ -11,9 +11,11 @@ public interface ILightingManager
     void SetResolution(float resolution);
     void SetAmbientLight(RgbaColor color);
     void SetPointLights(ReadOnlySpan<PointLight> lights);
-    void SetSpotLights(ReadOnlySpan<SpotLight> lights);
+    void SetSpotLights(ReadOnlySpan<SpotLight2D> lights);
+    void SetSpotLights(ReadOnlySpan<SpotLight3D> lights);
     void SetGlobalLights(ReadOnlySpan<GlobalLight> lights);
     void SetPointLights(IReadOnlyList<PointLight> lights);
-    void SetSpotLights(IReadOnlyList<SpotLight> lights);
+    void SetSpotLights(IReadOnlyList<SpotLight2D> lights);
+    void SetSpotLights(IReadOnlyList<SpotLight3D> lights);
     void SetGlobalLights(IReadOnlyList<GlobalLight> lights);
 }

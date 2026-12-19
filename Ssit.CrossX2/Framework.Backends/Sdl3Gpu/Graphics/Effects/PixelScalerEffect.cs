@@ -87,7 +87,7 @@ internal sealed unsafe class PixelScalerEffect : IPixelScalerEffect
         SDL_SubmitGPUCommandBuffer(uploadCommandBuffer);
     }
 
-    public void Render(ITexture source, RectangleF destination)
+    public void Render(ITexture source, RectangleF destination, float renderScale)
     {
         if (destination.Width <= 0 || destination.Height <= 0)
             return;
@@ -126,14 +126,27 @@ internal sealed unsafe class PixelScalerEffect : IPixelScalerEffect
 
         var sourceSize = source.Size;
 
-        // Screen pixels per source texel; the edge ramp is given to the shader in source texels.
-        var scale = MathF.Min(destination.Width / sourceSize.Width, destination.Height / sourceSize.Height);
+        // The shader works on a grid of art pixels, each ScalingFactor x ScalingFactor texels of the source.
+        // Not necessarily whole numbers of cells, e.g. MatchHeight widths that aren't a multiple of the factor.
+        // ScalingFactor is relative to the render scale: 1 at Scale 2 is 2 texels per art pixel, 0.5 is 1 texel.
+        // The shader reads each cell from the source texel containing the cell's centre.
+        var factor = _parameters.ScalingFactor * renderScale;
+
+        if (factor <= 0f)
+        {
+            // Only guards against division by zero; any positive product is used as it is.
+            factor = 1f;
+        }
+        var gridSize = sourceSize.ToVector() / factor;
+
+        // Screen pixels per art pixel; the edge ramp is given to the shader in art pixels.
+        var scale = MathF.Min(destination.Width / gridSize.X, destination.Height / gridSize.Y);
         var edgeWidth = MathF.Max(_parameters.EdgeSoftness, 0.01f) / MathF.Max(scale, 1f);
 
         var uniforms = new PixelScalerUniforms
         {
-            TextureSize = new Vector4(sourceSize.Width, sourceSize.Height, 1f / sourceSize.Width, 1f / sourceSize.Height),
-            Options = new Vector4(edgeWidth, _parameters.PreserveCorners ? 1f : 0f, 0f, 0f),
+            TextureSize = new Vector4(gridSize.X, gridSize.Y, 1f / gridSize.X, 1f / gridSize.Y),
+            Options = new Vector4(edgeWidth, _parameters.PreserveCorners ? 1f : 0f, factor, 0f),
             ColorGrading = new Vector4(_grading.Gamma, _grading.LightnessMultiplier, _grading.Saturation,
                 _grading.IsIdentity ? 0f : 1f),
         };

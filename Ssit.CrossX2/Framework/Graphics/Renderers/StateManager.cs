@@ -56,7 +56,7 @@ public class StateManager : IStateManager
 
     public void Translate(Vector2 offset)
     {
-        if(offset == Vector2.Zero) return;
+        if (offset == Vector2.Zero) return;
         
         _state.Transform = Matrix4x4.CreateTranslation(new Vector3(offset, 0)) * _state.Transform;
         OnStateUpdated();
@@ -73,6 +73,14 @@ public class StateManager : IStateManager
         if(_state.BlendMode == blendMode) return;
         
         _state.BlendMode = blendMode;
+        OnStateUpdated();
+    }
+
+    public void Set3DRendering(Matrix4x4 viewProjectionMatrix)
+    {
+        _state.Render3D = true;
+        _state.Transform = viewProjectionMatrix;
+
         OnStateUpdated();
     }
     

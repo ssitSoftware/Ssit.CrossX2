@@ -17,5 +17,9 @@ public enum VertexComponents
     /// <summary>
     /// Texture coordinates.
     /// </summary>
-    Texture = 4
+    Texture = 4,
+    /// <summary>
+    /// Normal vector
+    /// </summary>
+    Normal = 8,
 }

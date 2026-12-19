@@ -7,7 +7,8 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
     public RgbaColor AmbientLight { get; private set; }
     
     public int PointLightsCount { get; private set; }
-    public int SpotLightsCount { get; private set; }
+    public int SpotLights2DCount { get; private set; }
+    public int SpotLights3DCount { get; private set; }
 
     public float Resolution { get; private set; } = 0.1f;
     public bool LightingEnabled { get; private set; }
@@ -15,7 +16,8 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
     public int GlobalLightsCount { get; private set; }
 
     public PointLight[] PointLights { get; } = new PointLight[ILightingManager.MaxPointLights];
-    public SpotLight[] SpotLights { get; } = new SpotLight[ILightingManager.MaxSpotLights];
+    public SpotLight2D[] SpotLights2D { get; } = new SpotLight2D[ILightingManager.MaxSpotLights];
+    public SpotLight3D[] SpotLights3D { get; } = new SpotLight3D[ILightingManager.MaxSpotLights];
     public GlobalLight[] GlobalLights { get; } = new GlobalLight[ILightingManager.MaxGlobalLights];
 
     public interface IUpdateLightsHandler
@@ -89,39 +91,76 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
         }
     }
 
-    public void SetSpotLights(ReadOnlySpan<SpotLight> lights)
+    public void SetSpotLights(ReadOnlySpan<SpotLight2D> lights)
     {
         if (lights.Length > ILightingManager.MaxSpotLights)
         {
             throw new InvalidOperationException("Max spot lights reached");
         }
 
-        if (SpotLightsCount == lights.Length && lights.SequenceEqual(new ReadOnlySpan<SpotLight>(SpotLights, 0, lights.Length)))
+        if (SpotLights2DCount == lights.Length && lights.SequenceEqual(new ReadOnlySpan<SpotLight2D>(SpotLights2D, 0, lights.Length)))
             return;
 
         handler.Flush();
 
-        SpotLightsCount = lights.Length;
-        lights.CopyTo(SpotLights);
+        SpotLights2DCount = lights.Length;
+        lights.CopyTo(SpotLights2D);
     }
 
-    public void SetSpotLights(IReadOnlyList<SpotLight> lights)
+    public void SetSpotLights(ReadOnlySpan<SpotLight3D> lights)
+    {
+        if (lights.Length > ILightingManager.MaxSpotLights)
+        {
+            throw new InvalidOperationException("Max spot lights reached");
+        }
+        
+        if (SpotLights3DCount == lights.Length && lights.SequenceEqual(new ReadOnlySpan<SpotLight3D>(SpotLights3D, 0, lights.Length)))
+            return;
+        
+        // Flush before changing the lights, so already queued draws keep the lights they were issued with.
+        handler.Flush();
+        
+        SpotLights3DCount = lights.Length;
+        lights.CopyTo(SpotLights3D);
+    }
+
+    public void SetSpotLights(IReadOnlyList<SpotLight3D> lights)
+    {
+        if (lights.Count > ILightingManager.MaxSpotLights)
+        {
+            throw new InvalidOperationException("Max spot lights reached");
+        }
+        
+        if (SpotLights3DCount == lights.Count && SameAs(SpotLights3D, lights))
+            return;
+        
+        // Flush before changing the lights, so already queued draws keep the lights they were issued with.
+        handler.Flush();
+        
+        SpotLights3DCount = lights.Count;
+        for (var idx = 0; idx < lights.Count; ++idx)
+        {
+            SpotLights3D[idx] = lights[idx];
+        }
+    }
+
+    public void SetSpotLights(IReadOnlyList<SpotLight2D> lights)
     {
         if (lights.Count > ILightingManager.MaxSpotLights)
         {
             throw new InvalidOperationException("Max spot lights reached");
         }
 
-        if (SpotLightsCount == lights.Count && SameAs(SpotLights, lights))
+        if (SpotLights2DCount == lights.Count && SameAs(SpotLights2D, lights))
             return;
 
         // Flush before changing the lights, so already queued draws keep the lights they were issued with.
         handler.Flush();
 
-        SpotLightsCount = lights.Count;
+        SpotLights2DCount = lights.Count;
         for (var idx = 0; idx < lights.Count; ++idx)
         {
-            SpotLights[idx] = lights[idx];
+            SpotLights2D[idx] = lights[idx];
         }
     }
 

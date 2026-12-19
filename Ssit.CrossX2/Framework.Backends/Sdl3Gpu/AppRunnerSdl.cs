@@ -1,5 +1,3 @@
-using System.Numerics;
-using System.Text;
 using SDL;
 using Ssit.CrossX2.Framework.Audio;
 using Ssit.CrossX2.Framework.Audio.Internal;
@@ -18,6 +16,7 @@ using Ssit.CrossX2.Framework.Graphics.Internal;
 using Ssit.CrossX2.Framework.Input;
 using Ssit.CrossX2.Framework.Input.Internal;
 using Ssit.CrossX2.Framework.IoC.Impl;
+using Ssit.CrossX2.Framework.Log;
 using Ssit.CrossX2.Framework.Services;
 using Ssit.CrossX2.Framework.Services.Internal;
 using static SDL.SDL3;
@@ -26,6 +25,8 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu;
 
 internal static class AppRunnerSdl
 {
+    private const string RunnerTag = "AppRunner";
+    
     public static void Run(IAppInitializer appInitializer, InitializeServicesDelegate registerServices, InitializeAppDelegate configure = null)
     {
         RunInternal(appInitializer, registerServices, configure);
@@ -65,6 +66,7 @@ internal static class AppRunnerSdl
             .WithImplementation<IVertexBuffer, SdlGpuVertexBuffer>()
             .WithImplementation<ISoundEffect, SdlSoundEffectImpl>()
             .WithImplementation<IContentCache, ContentCache>()
+            .WithImplementation<ILogger, Logger>()
             .WithSingleton<IRenderHost, RenderHost>().As<RenderHost>()
             .WithImplementation<ISingleMusicPlayer, SdlSingleMusicPlayer>();
 
@@ -73,7 +75,7 @@ internal static class AppRunnerSdl
         SDL_WindowFlags flags = SDL_WindowFlags.SDL_WINDOW_RESIZABLE;
 
         var size = new Size(800, 480);
-        
+
         if (appInitializer.ShouldInitializePortraitApp)
         {
             SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
@@ -149,6 +151,7 @@ internal static class AppRunnerSdl
             .WithSingleton<ISnapshotService, SdlGpuSnapshotService>()
             .WithInstance<IAppWindowManager>(appWindowManager).As<IInternalWindowProvider>()
             .WithInstance<IPointingDevices>(pointingDevices).As<IInputHandler>()
+            .WithSingleton<ILogManager, LogManager>()
             .WithInstance(handles)
             .WithPostBuildDelegate<IActionScheduler>(scheduler => appWindowManager.Initialize(scheduler));
 
@@ -199,230 +202,249 @@ internal static class AppRunnerSdl
         // uninitialized (magenta) output. Present it as plain black instead.
         bool isFirstFrame = true;
         
+        services.TryGet<ILogManager>(out var logManager);
+        
+        logManager.LogInfo("App started", RunnerTag);
         while (appWindowManager.ShouldContinue)
         {
-            WaitForNextFrame(frameRateLimiter, appWindowManager);
-
-            SDL_Event @event;
-            while (SDL_PollEvent(&@event))
-            {
-                if (true == internalTextInputService?.ProcessEvent(@event))
-                {
-                    continue;
-                }
-                
-                var eventType = (SDL_EventType)@event.type;
-                switch (eventType)
-                {
-                    case SDL_EventType.SDL_EVENT_QUIT:
-                    {
-                        var exitArgs = new WindowClosingEventArgs();
-                        appWindowManager.RaiseAppExiting(exitArgs);
-
-                        if (!exitArgs.Cancel)
-                        {
-                            Console.WriteLine("[AppRunner] SDL_EVENT_QUIT received — closing app");
-                            appWindowManager.Close();
-                            shouldDisplayAndUpdate = false;
-                        }
-                    }
-                    break;
-
-#if !ANDROID && !IOS
-                    case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
-                        eventSource.OnPause();
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED:
-                        eventSource.OnResume();
-                        component.SetActive(true);
-                        break;
-#endif
-                    
-                    case SDL_EventType.SDL_EVENT_DID_ENTER_BACKGROUND:
-                        shouldDisplayAndUpdate = false;
-                        eventSource.OnPause();
-                        component.SetActive(false);
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_WILL_ENTER_BACKGROUND:
-                        shouldDisplayAndUpdate = false;
-                        eventSource.OnPause();
-                        component.SetActive(false);
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_TERMINATING:
-                        Console.WriteLine("[AppRunner] SDL_EVENT_TERMINATING received — closing app");
-                        shouldDisplayAndUpdate = false;
-                        appWindowManager.Close();
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_DID_ENTER_FOREGROUND:
-                        shouldDisplayAndUpdate = true;
-                        eventSource.OnResume();
-                        component.SetActive(true);
-                        break;
-
-                    case SDL_EventType.SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
-                    case SDL_EventType.SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
-                    {
-                        // SDL only raises these events once it considers the transition
-                        // finalized, so there's no need to force a sync here. Doing so anyway,
-                        // or rebuilding swapchain-sized resources (e.g. the glow effect)
-                        // synchronously on this path, risks landing a window-state call while
-                        // a macOS Space animation is still settling - which can leave SDL's
-                        // internal "pending operation" flag stuck and make every later
-                        // SDL_SyncWindow call block for its full ~2.5s Cocoa timeout. Defer the
-                        // actual resize/rebuild to the next frame instead.
-                        int w, h;
-                        SDL_GetWindowSizeInPixels(window, &w, &h);
-                        var newSize = new Size(w, h);
-
-                        if (eventType == SDL_EventType.SDL_EVENT_WINDOW_LEAVE_FULLSCREEN)
-                        {
-                            appWindowManager.SetWindowed();
-                        }
-
-                        appWindowManager.UpdateSize(newSize);
-
-                        actionScheduler.Schedule(() =>
-                        {
-                            renderHost.Resize(newSize);
-                            component.Resize();
-                        });
-
-                        SDL_SetWindowMouseGrab(window, false);
-                        SDL_SetWindowMouseGrab(window, pointingDevices.LockMouseInWindow);
-
-                        if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
-                        {
-                            SDL_HideCursor();
-                        }
-
-                        actionScheduler.Schedule(() =>
-                        {
-                            eventSource.OnPause();
-                            eventSource.OnResume();
-                        });
-
-                        if (eventType == SDL_EventType.SDL_EVENT_WINDOW_ENTER_FULLSCREEN)
-                        {
-                            eventSource.OnEnteredFullscreen();
-                        }
-                        else
-                        {
-                            eventSource.OnLeftFullscreen();
-                        }
-                        break;
-                    }
-
-                    case SDL_EventType.SDL_EVENT_WINDOW_RESIZED:
-                    case SDL_EventType.SDL_EVENT_WINDOW_RESTORED:
-                    {
-                        // No SDL_SyncWindow here: macOS also sends RESIZED mid fullscreen
-                        // transition, and syncing then can trip SDL's stuck pending-operation
-                        // state (each later sync blocks ~2.5s). Defer the rebuild instead.
-                        int w, h;
-                        SDL_GetWindowSizeInPixels(window, &w, &h);
-                        var newSize = new Size(w, h);
-
-                        appWindowManager.UpdateSize(newSize);
-
-                        actionScheduler.Schedule(() =>
-                        {
-                            renderHost.Resize(newSize);
-                            component.Resize();
-                        });
-
-                        SDL_SetWindowMouseGrab(window, false);
-                        SDL_SetWindowMouseGrab(window, pointingDevices.LockMouseInWindow);
-
-                        if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
-                        {
-                            SDL_HideCursor();
-                        }
-
-                        actionScheduler.Schedule(() =>
-                        {
-                            eventSource.OnPause();
-                            eventSource.OnResume();
-                        });
-                        break;
-                    }
-
-                    case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_ENTER:
-                        if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
-                        {
-                            SDL_HideCursor();
-                        }
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_KEY_DOWN:
-                        (component as IKeyboardEventHandler)?.OnKeyDown((Key)@event.key.scancode);
-                        break;
-                    
-                    case SDL_EventType.SDL_EVENT_KEY_UP:
-                        (component as IKeyboardEventHandler)?.OnKeyUp((Key)@event.key.scancode);
-                        break;
-                }
-                
-                gameControllers.ProcessEvent(@event);
-            }
-
-            UpdateCursorVisibility(pointingDevices);
-            
-            actionScheduler.Process();
-            
-            if (!shouldDisplayAndUpdate) continue;
-            
-            var ticks = SDL_GetTicksNS();
-            var dt = (ticks - lastTicks) / 1000000000.0;
-            lastTicks = ticks;
-            
-            pointingDevices.Update();
-            keyboard.Update();
-            
-            eventSource.OnUpdate((float)dt);
-            
-            foreach(var updatable in updatables)
-            {
-                updatable.Update((float)dt);
-            }
-            
-            component.Update((float)dt);
-            eventSource.OnUpdated();
-            gameControllers.PostUpdate();
-
-            var updateEndTicks = SDL_GetTicksNS();
-
-            int ww, wh;
-            SDL_GetWindowSizeInPixels(window, &ww, &wh);
-
-            if (previousWindowSize.Width != ww || previousWindowSize.Height != wh)
-            {
-                previousWindowSize = new Size(ww, wh);
-                continue;
-            }
-
             try
             {
-                if (Render(component, renderHost, sdlRenderer, actionScheduler, skipDraw: isFirstFrame))
-                {
-                    isFirstFrame = false;
-                }
-            }
-            catch
-            {
-                renderHost.Resize(previousWindowSize);
-                component.Resize();
-            }
+                WaitForNextFrame(frameRateLimiter, appWindowManager);
 
-            eventSource.OnRenderFinished();
-            perfStats?.OnFrame(renderHost, updateNs: updateEndTicks - ticks,
-                renderNs: SDL_GetTicksNS() - updateEndTicks, presentNs: sdlRenderer.LastPresentNs);
+                SDL_Event @event;
+                while (SDL_PollEvent(&@event))
+                {
+                    if (true == internalTextInputService?.ProcessEvent(@event))
+                    {
+                        continue;
+                    }
+
+                    var eventType = (SDL_EventType)@event.type;
+                    switch (eventType)
+                    {
+                        case SDL_EventType.SDL_EVENT_QUIT:
+                        {
+                            var exitArgs = new WindowClosingEventArgs();
+                            appWindowManager.RaiseAppExiting(exitArgs);
+
+                            if (!exitArgs.Cancel)
+                            {
+                                Console.WriteLine("[AppRunner] SDL_EVENT_QUIT received — closing app");
+                                appWindowManager.Close();
+                                shouldDisplayAndUpdate = false;
+                            }
+                        }
+                            break;
+
+#if !ANDROID && !IOS
+                        case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_LOST:
+                            eventSource.OnPause();
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED:
+                            eventSource.OnResume();
+                            component.SetActive(true);
+                            break;
+#endif
+
+                        case SDL_EventType.SDL_EVENT_DID_ENTER_BACKGROUND:
+                            shouldDisplayAndUpdate = false;
+                            eventSource.OnPause();
+                            component.SetActive(false);
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_WILL_ENTER_BACKGROUND:
+                            shouldDisplayAndUpdate = false;
+                            eventSource.OnPause();
+                            component.SetActive(false);
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_TERMINATING:
+                            Console.WriteLine("[AppRunner] SDL_EVENT_TERMINATING received — closing app");
+                            shouldDisplayAndUpdate = false;
+                            appWindowManager.Close();
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_DID_ENTER_FOREGROUND:
+                            shouldDisplayAndUpdate = true;
+                            eventSource.OnResume();
+                            component.SetActive(true);
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
+                        case SDL_EventType.SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
+                        {
+                            // SDL only raises these events once it considers the transition
+                            // finalized, so there's no need to force a sync here. Doing so anyway,
+                            // or rebuilding swapchain-sized resources (e.g. the glow effect)
+                            // synchronously on this path, risks landing a window-state call while
+                            // a macOS Space animation is still settling - which can leave SDL's
+                            // internal "pending operation" flag stuck and make every later
+                            // SDL_SyncWindow call block for its full ~2.5s Cocoa timeout. Defer the
+                            // actual resize/rebuild to the next frame instead.
+                            int w, h;
+                            SDL_GetWindowSizeInPixels(window, &w, &h);
+                            var newSize = new Size(w, h);
+
+                            if (eventType == SDL_EventType.SDL_EVENT_WINDOW_LEAVE_FULLSCREEN)
+                            {
+                                appWindowManager.SetWindowed();
+                            }
+
+                            appWindowManager.UpdateSize(newSize);
+
+                            actionScheduler.Schedule(() =>
+                            {
+                                renderHost.Resize(newSize);
+                                component.Resize();
+                            });
+
+                            SDL_SetWindowMouseGrab(window, false);
+                            SDL_SetWindowMouseGrab(window, pointingDevices.LockMouseInWindow);
+
+                            if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
+                            {
+                                SDL_HideCursor();
+                            }
+
+                            actionScheduler.Schedule(() =>
+                            {
+                                eventSource.OnPause();
+                                eventSource.OnResume();
+                            });
+
+                            if (eventType == SDL_EventType.SDL_EVENT_WINDOW_ENTER_FULLSCREEN)
+                            {
+                                eventSource.OnEnteredFullscreen();
+                                logManager.LogInfo("Entered fullscreen", RunnerTag);
+                            }
+                            else
+                            {
+                                eventSource.OnLeftFullscreen();
+                                logManager.LogInfo("Left fullscreen", RunnerTag);
+                            }
+
+                            break;
+                        }
+
+                        case SDL_EventType.SDL_EVENT_WINDOW_RESIZED:
+                        case SDL_EventType.SDL_EVENT_WINDOW_RESTORED:
+                        {
+                            // No SDL_SyncWindow here: macOS also sends RESIZED mid fullscreen
+                            // transition, and syncing then can trip SDL's stuck pending-operation
+                            // state (each later sync blocks ~2.5s). Defer the rebuild instead.
+                            int w, h;
+                            SDL_GetWindowSizeInPixels(window, &w, &h);
+                            var newSize = new Size(w, h);
+
+                            appWindowManager.UpdateSize(newSize);
+
+                            actionScheduler.Schedule(() =>
+                            {
+                                renderHost.Resize(newSize);
+                                component.Resize();
+                            });
+
+                            SDL_SetWindowMouseGrab(window, false);
+                            SDL_SetWindowMouseGrab(window, pointingDevices.LockMouseInWindow);
+
+                            if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
+                            {
+                                SDL_HideCursor();
+                            }
+
+                            actionScheduler.Schedule(() =>
+                            {
+                                eventSource.OnPause();
+                                eventSource.OnResume();
+                            });
+                            break;
+                        }
+
+                        case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_WINDOW_MOUSE_ENTER:
+                            if ((pointingDevices.Mode & PointingDevicesMode.Mouse) == 0)
+                            {
+                                SDL_HideCursor();
+                            }
+
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_KEY_DOWN:
+                            (component as IKeyboardEventHandler)?.OnKeyDown((Key)@event.key.scancode);
+                            break;
+
+                        case SDL_EventType.SDL_EVENT_KEY_UP:
+                            (component as IKeyboardEventHandler)?.OnKeyUp((Key)@event.key.scancode);
+                            break;
+                    }
+
+                    gameControllers.ProcessEvent(@event);
+                }
+
+                UpdateCursorVisibility(pointingDevices);
+
+                actionScheduler.Process();
+
+                if (!shouldDisplayAndUpdate) continue;
+
+                var ticks = SDL_GetTicksNS();
+                var dt = (ticks - lastTicks) / 1000000000.0;
+                lastTicks = ticks;
+
+                pointingDevices.Update();
+                keyboard.Update();
+
+                eventSource.OnUpdate((float)dt);
+
+                foreach (var updatable in updatables)
+                {
+                    updatable.Update((float)dt);
+                }
+
+                component.Update((float)dt);
+                eventSource.OnUpdated();
+                gameControllers.PostUpdate();
+
+                var updateEndTicks = SDL_GetTicksNS();
+
+                int ww, wh;
+                SDL_GetWindowSizeInPixels(window, &ww, &wh);
+
+                if (previousWindowSize.Width != ww || previousWindowSize.Height != wh)
+                {
+                    previousWindowSize = new Size(ww, wh);
+                    continue;
+                }
+
+                try
+                {
+                    if (Render(component, renderHost, sdlRenderer, actionScheduler, skipDraw: isFirstFrame))
+                    {
+                        isFirstFrame = false;
+                    }
+                }
+                catch
+                {
+                    renderHost.Resize(previousWindowSize);
+                    component.Resize();
+                }
+
+                eventSource.OnRenderFinished();
+                perfStats?.OnFrame(renderHost, updateNs: updateEndTicks - ticks,
+                    renderNs: SDL_GetTicksNS() - updateEndTicks, presentNs: sdlRenderer.LastPresentNs);
+            }
+            catch (Exception ex)
+            {
+                logManager.LogError(ex);
+                throw;
+            }
+            finally
+            {
+                logManager.Flush();
+            }
         }
         
         component.Dispose();
@@ -441,6 +463,9 @@ internal static class AppRunnerSdl
         SDL_DestroyGPUDevice(device);
         SDL_DestroyWindow(window);
         SDL_Quit();
+
+        logManager.LogInfo("App finished", RunnerTag);
+        logManager.Flush();
     }
 
     /// <summary>

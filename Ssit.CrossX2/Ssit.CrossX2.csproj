@@ -26,10 +26,6 @@
     </ItemGroup>
 
     <ItemGroup>
-      <Folder Include="Framework\" />
-    </ItemGroup>
-
-    <ItemGroup>
       <EmbeddedResource Include="Framework.Backends\Sdl3Gpu\Assets\Shaders\Metal\Effects\Blur.frag.metal" />
       <EmbeddedResource Include="Framework.Backends\Sdl3Gpu\Assets\Shaders\Metal\Effects\Crt.frag.metal" />
       <EmbeddedResource Include="Framework.Backends\Sdl3Gpu\Assets\Shaders\Metal\Effects\Crt.vert.metal" />

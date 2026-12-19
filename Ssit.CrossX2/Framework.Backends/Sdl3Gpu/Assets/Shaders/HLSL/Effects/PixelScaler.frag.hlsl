@@ -12,8 +12,9 @@ struct VertexOut
 
 struct PixelScalerUniforms
 {
-    float4 textureSize; // xy = source size in texels, zw = 1 / size
-    float4 options;     // x = edge width in source texels (edge softness / scale), y = 1 to preserve corners
+    float4 textureSize; // xy = art pixel grid size (source size / scaling factor), zw = 1 / grid size
+    float4 options;     // x = edge width in art pixels (edge softness / scale), y = 1 to preserve corners,
+                        // z = scaling factor (source texels per art pixel, >= 1, may be fractional), w unused
     float4 grading;     // x = gamma, y = lightness multiplier, z = saturation (0..1), w = 1 to apply grading
 };
 
@@ -82,11 +83,14 @@ float4 fragmentMain(VertexOut input) : SV_Target0
     float2 texel = input.uv * xbr.textureSize.xy;
     float2 cell = floor(texel);
     float2 fp = texel - cell;
-    float2 centre = (cell + 0.5) * xbr.textureSize.zw;
-    float2 texelStep = xbr.textureSize.zw;
+    // With a scaling factor above 1 each cell is a block of factor x factor source texels. Each tap reads the
+    // source texel containing the centre of its cell: (cell + 0.5) * factor in source texels. For whole factors
+    // that product is exact, so even factors always read the texel just past the centre, never a boundary.
+    float factor = xbr.options.z;
+    float2 invSourceSize = xbr.textureSize.zw / factor;
 
     // Point sampler with clamp-to-edge, so taps outside the texture repeat the border texels.
-    #define TAP(x, y) tex.SampleLevel(samp, centre + float2(x, y) * texelStep, 0)
+    #define TAP(x, y) tex.SampleLevel(samp, (floor((cell + 0.5 + float2(x, y)) * factor) + 0.5) * invSourceSize, 0)
 
     float4 A1c = TAP(-1, -2), B1c = TAP(0, -2), C1c = TAP(1, -2);
     float4 A0c = TAP(-2, -1), Ac = TAP(-1, -1), Bc = TAP(0, -1), Cc = TAP(1, -1), C4c = TAP(2, -1);

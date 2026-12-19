@@ -10,7 +10,7 @@ public interface IFileStorage
     /// <summary>
     /// Writes the text file. Missing parent directories are created.
     /// </summary>
-    void WriteText(string path, string text);
+    void WriteText(string path, string text, bool append = false);
 
     /// <summary>
     /// Deletes the file. Does nothing if the file doesn't exist.

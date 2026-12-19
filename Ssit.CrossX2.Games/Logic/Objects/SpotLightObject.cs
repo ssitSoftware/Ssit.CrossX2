@@ -26,7 +26,7 @@ public abstract class SpotLightObject: SpriteGameObject, ILightProvider, IGameOb
     private readonly Vector2[,] _glowFan = new Vector2[GlowFanRings + 1, GlowFanSegments + 1];
     private readonly float _afterGlow;
     
-    private SpotLight _spotLight;
+    private SpotLight2D _spotLight2D;
 
     protected float AboveLampSize { get; set; } = 1;
     
@@ -44,7 +44,7 @@ public abstract class SpotLightObject: SpriteGameObject, ILightProvider, IGameOb
         var innerAngle = MathF.Min(additional.Angle1, additional.Angle2);
         var outerAngle = MathF.Max(additional.Angle1, additional.Angle2);
 
-        _spotLight = new SpotLight(
+        _spotLight2D = new SpotLight2D(
             new Vector3(Body.Position, -10) * _tileSize,
             additional.Direction, outerAngle, innerAngle,
             additional.Range * services.GameTemplate.TileSize,
@@ -57,15 +57,15 @@ public abstract class SpotLightObject: SpriteGameObject, ILightProvider, IGameOb
 
     protected void UpdateLight(Vector2? direction = null, RgbaColor? color = null, float? intensity = null)
     {
-        _spotLight.Position = new Vector3(Body.Position, -10) * _tileSize;
-        _spotLight.Direction = direction ?? _spotLight.Direction;
-        _spotLight.Intensity = intensity ?? _spotLight.Intensity;
-        _spotLight.Color = color ?? _spotLight.Color;
+        _spotLight2D.Position = new Vector3(Body.Position, -10) * _tileSize;
+        _spotLight2D.Direction = direction ?? _spotLight2D.Direction;
+        _spotLight2D.Intensity = intensity ?? _spotLight2D.Intensity;
+        _spotLight2D.Color = color ?? _spotLight2D.Color;
     }
 
     public virtual void FillLights(ILightsContainer lightsContainer)
     {
-        lightsContainer.AddSpotLight(_spotLight);
+        lightsContainer.AddSpotLight(_spotLight2D);
     }
 
     protected void RenderGlow(IRenderer renderer, RgbaColor color, float depth)
@@ -78,7 +78,7 @@ public abstract class SpotLightObject: SpriteGameObject, ILightProvider, IGameOb
         renderer.StateManager.SaveState();
         renderer.StateManager.SetBlendMode(BlendMode.AlphaBlend);
         
-        var glowColor = _spotLight.Color * (_spotLight.Intensity * _afterGlow / 8f);
+        var glowColor = _spotLight2D.Color * (_spotLight2D.Intensity * _afterGlow / 8f);
 
         for (var r = 0; r < GlowFanRings; r++)
         {
@@ -105,12 +105,12 @@ public abstract class SpotLightObject: SpriteGameObject, ILightProvider, IGameOb
 
     protected void UpdateGlowArc()
     {
-        var apex = new Vector2(_spotLight.Position.X, _spotLight.Position.Y);
+        var apex = new Vector2(_spotLight2D.Position.X, _spotLight2D.Position.Y);
 
-        var halfAngle = _spotLight.OuterAngle * MathF.PI / 180f;
-        var baseAngle = MathF.Atan2(_spotLight.Direction.Y, _spotLight.Direction.X);
-        var maxRadius = _spotLight.Radius * 0.75f;
-        var bulbRadius = _spotLight.BulbRadius;
+        var halfAngle = _spotLight2D.OuterAngle * MathF.PI / 180f;
+        var baseAngle = MathF.Atan2(_spotLight2D.Direction.Y, _spotLight2D.Direction.X);
+        var maxRadius = _spotLight2D.Radius * 0.75f;
+        var bulbRadius = _spotLight2D.BulbRadius;
         
         for (var r = 0; r <= GlowFanRings; r++)
         {

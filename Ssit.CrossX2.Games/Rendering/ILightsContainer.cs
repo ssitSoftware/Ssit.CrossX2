@@ -6,7 +6,7 @@ public interface ILightsContainer: ILightsProvider
 {
     void SetAmbientLight(RgbaColor globalAmbient, RgbaColor? alternativeAmbient);
     void AddPointLight(PointLight pointLight);
-    void AddSpotLight(SpotLight spotLight);
+    void AddSpotLight(SpotLight2D spotLight2D);
     void AddGlobalLight(GlobalLight globalLight);
 }
 

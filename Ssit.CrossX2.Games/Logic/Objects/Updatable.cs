@@ -6,7 +6,7 @@ public abstract class Updatable : IUpdatable
 {
     private readonly List<IUpdatable> _updatables = [];
 
-    internal void AddUpdatableInternal( IUpdatable updatable) => _updatables.Add(updatable);
+    internal void AddUpdatableInternal(IUpdatable updatable) => _updatables.Add(updatable);
     
     protected void AddUpdatable(IUpdatable updatable ) => _updatables.Add(updatable);
     

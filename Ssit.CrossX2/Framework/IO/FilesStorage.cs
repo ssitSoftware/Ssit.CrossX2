@@ -10,9 +10,16 @@ public class FilesStorage(string appName) : IFileStorage
         return File.ReadAllText(Path.Combine(StorageDirectory(appName), path));
     }
 
-    public void WriteText(string path, string text)
+    public void WriteText(string path, string text, bool append = false)
     {
-        File.WriteAllText(PrepareWritePath(path), text);
+        if (append)
+        {
+            File.AppendAllText(PrepareWritePath(path), text);
+        }
+        else
+        {
+            File.WriteAllText(PrepareWritePath(path), text);
+        }
     }
 
     public void Delete(string path)

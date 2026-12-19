@@ -300,15 +300,19 @@ internal class RenderHost : IRenderHost
         var pos = _renderer.TargetSize.ToVector() / 2f - sourceTexture.Size.ToVector() * scale / 2f;
         var renderArea = new RectangleF(pos, sourceTexture.Size.ToVector() * scale);
         
-        if (scale > 1f && _pixelScaler)
+        if (_pixelScaler)
         {
+            // Runs whenever enabled: the render target is usually about window size (scale <= 1 with the rounded-up
+            // MatchWidth/MatchHeight scale), but the art pixels in it still get enlarged to the window.
             // Created on first use, like the other effects. With PixelPerfect the scale is already an integer.
             _pixelScalerEffect ??= _container.IoCConstruct<IPixelScalerEffect>();
-            _pixelScalerEffect.Render(sourceTexture, renderArea);
+            _pixelScalerEffect.Render(sourceTexture, renderArea, Scale);
         }
-        else if (scale > 1f && (_parameters.Flags & RenderHostFlags.PixelPerfect) == 0)
+        else if ((_parameters.Flags & RenderHostFlags.PixelPerfect) == 0)
         {
             // Non-integer upscale of the pixel-art scene: keep pixels crisp without uneven widths.
+            // Also at scale <= 1 (render target about window size), so the colour grading is applied there too;
+            // the shader then samples plain linearly, the same as the sprite draw.
             _sharpScaleEffect ??= _container.IoCConstruct<ISharpScaleEffect>();
             _sharpScaleEffect.Render(sourceTexture, renderArea);
         }

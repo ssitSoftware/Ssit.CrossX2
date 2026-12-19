@@ -28,8 +28,8 @@ internal static unsafe class SdlGpuLightingUniforms
             colorIntensity[i] = new Vector4(light.Color.Rf, light.Color.Gf, light.Color.Bf, light.Intensity);
         }
 
-        var spotLights = lightingManager.SpotLights;
-        int spotCount = Math.Min(lightingManager.SpotLightsCount, ILightingManager.MaxSpotLights);
+        var spotLights = lightingManager.SpotLights2D;
+        int spotCount = Math.Min(lightingManager.SpotLights2DCount, ILightingManager.MaxSpotLights);
 
         Span<Vector4> spotPositionRadius = stackalloc Vector4[ILightingManager.MaxSpotLights];
         Span<Vector4> spotDirectionAngle = stackalloc Vector4[ILightingManager.MaxSpotLights];
@@ -38,7 +38,7 @@ internal static unsafe class SdlGpuLightingUniforms
 
         for (int i = 0; i < spotCount; i++)
         {
-            SpotLight spot = spotLights[i];
+            SpotLight2D spot = spotLights[i];
 
             // Per-light constants are precomputed here once instead of per fragment in the shader.
             var direction = spot.Direction.LengthSquared() > 1e-8f ? Vector2.Normalize(spot.Direction) : Vector2.UnitY;

@@ -2,11 +2,13 @@ using System.Numerics;
 using Ssit.CrossX2.Framework.Audio;
 using Ssit.CrossX2.Framework.Games.Template;
 using Ssit.CrossX2.Framework.Input;
+using Ssit.CrossX2.Framework.IoC;
+using Ssit.CrossX2.Framework.Log;
 using Ssit.CrossX2.Framework.Utils;
 
 namespace Ssit.CrossX2.Framework.Games.Logic;
 
-internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICamera, ISoundListener
+internal class Camera(IGameTemplate template, IInputMappings inputMappings, IIoCContainer container): ICamera, ISoundListener
 {
     /// <summary>How often a shake picks a new offset (per second) - stable steps instead of a per-frame jitter.</summary>
     private const float ShakeRate = 30f;
@@ -27,6 +29,8 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
     private Vector2 _temporaryOffset;
     private float _temporaryReturnTime;
     private float _temporaryFollowFactor;
+
+    private readonly ILogger _logger = container.IoCConstruct<ILogger>(nameof(Camera));
     
     private IPositionObject PositionObject => _temporaryTarget ?? _primaryTarget;
     private Vector2 BaseOffset => _temporaryTarget != null ? _temporaryOffset : _primaryOffset;
@@ -58,7 +62,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         internal set => _visibleBounds = value;
     }
 
-    private List<Vector2> _lastTargetPositions = new();
+    private readonly List<Vector2> _lastTargetPositions = new();
     private Vector2 _cameraMove;
     
     // The sound listener doesn't shake.
@@ -94,6 +98,13 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
     /// farther than this distance. 0 turns it off.
     /// </summary>
     public float MinFollowPixelDistance { get; set; } = 1f;
+
+    /// <summary>
+    /// Radial dead zone of the camera stick (0-1). The raw stick value is never exactly 0 at rest, and each 1 %
+    /// of deflection moves the target by 0.06 tile (about 1 px), so without it the camera keeps chasing the
+    /// stick noise around the player and the parallax layers twitch with it.
+    /// </summary>
+    public float StickDeadZone { get; set; } = 0.2f;
 
     /// <summary>How long (seconds) the target has to stand still before the camera settles on it.</summary>
     private const float SettleTime = 0.1f;
@@ -155,6 +166,21 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         newLookAt.X = ApplyMinStep(_lookAt.X, newLookAt.X, target.X, minSpeed.X * dt);
         newLookAt.Y = ApplyMinStep(_lookAt.Y, newLookAt.Y, target.Y, minSpeed.Y * dt);
         return newLookAt;
+    }
+
+    /// <summary>
+    /// Zero inside <see cref="StickDeadZone"/>; outside it the deflection is rescaled to start from 0 at the dead
+    /// zone edge (no jump) and still reach full at full tilt. Values beyond the unit circle (both keyboard keys
+    /// of a diagonal, a stick's corners) are kept as they are.
+    /// </summary>
+    private Vector2 ApplyStickDeadZone(Vector2 stick)
+    {
+        var length = stick.Length();
+        if (length <= StickDeadZone)
+            return Vector2.Zero;
+
+        var scaled = MathF.Min(1, (length - StickDeadZone) / (1 - StickDeadZone));
+        return stick * (scaled / MathF.Min(1, length));
     }
 
     private static float ApplyMinStep(float current, float next, float target, float minStep)
@@ -292,10 +318,13 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         
         _lookAt = _primaryTarget.Position + _primaryOffset;
         ResetApproach();
+        
+        _logger.LogInfo($"SetPrimaryTarget: {positionObject.GetType().Name}");
     }
 
     public void SnapToPrimaryTarget()
     {
+        _logger.LogTrace();
         if (_primaryTarget is null)
             return;
         
@@ -312,6 +341,8 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         _onTemporaryTargetFocused = onFocused;
         _temporaryFollowFactor = followFactor;
         ResetApproach();
+        
+        _logger.LogInfo($"SetTemporaryTarget: {positionObject.GetType().Name}");
     }
 
     public void RemoveTemporaryTarget()
@@ -381,7 +412,7 @@ internal class Camera(IGameTemplate template, IInputMappings inputMappings): ICa
         var moveX = inputMappings[0].GetAxis("CameraX");
         var moveY = inputMappings[0].GetAxis("CameraY");
 
-        var dir = new Vector2(moveX, moveY);
+        var dir = ApplyStickDeadZone(new Vector2(moveX, moveY));
         _cameraMove = dir;
 
         // Clamp the followed position first, then add the stick offset and clamp again.

@@ -9,4 +9,5 @@ internal struct RenderState()
     public TextureFilter TextureFilter = TextureFilter.Point;
     public RectangleF? ClipRect = null; 
     public RgbaColor TintColor = RgbaColor.White;
+    public bool Render3D = false;
 }

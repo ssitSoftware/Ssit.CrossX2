@@ -4,13 +4,13 @@ using Ssit.CrossX2.Framework.Graphics.Lighting;
 
 namespace Ssit.CrossX2.Framework.Games.Rendering;
 
-public class MapLightsContainer : ILightsContainer, IComparer<PointLight>, IComparer<SpotLight>
+public class MapLightsContainer : ILightsContainer, IComparer<PointLight>, IComparer<SpotLight2D>
 {
     private RgbaColor _globalAmbient;
     private RgbaColor _alternativeAmbient;
 
     private readonly List<PointLight> _pointLights = new();
-    private readonly List<SpotLight> _spotLights = new();
+    private readonly List<SpotLight2D> _spotLights = new();
     private readonly List<GlobalLight> _globalLights = new();
     private Vector2 _lookAt;
 
@@ -27,7 +27,7 @@ public class MapLightsContainer : ILightsContainer, IComparer<PointLight>, IComp
         if (!useGlobalLights)
         {
             renderer.LightingManager.SetPointLights(Array.Empty<PointLight>());
-            renderer.LightingManager.SetSpotLights(Array.Empty<SpotLight>());
+            renderer.LightingManager.SetSpotLights(Array.Empty<SpotLight2D>());
             return;
         }
         
@@ -90,7 +90,7 @@ public class MapLightsContainer : ILightsContainer, IComparer<PointLight>, IComp
     }
 
     public void AddPointLight(PointLight light) => _pointLights.Add(light);
-    public void AddSpotLight(SpotLight light) => _spotLights.Add(light);
+    public void AddSpotLight(SpotLight2D light2D) => _spotLights.Add(light2D);
 
     public void AddGlobalLight(GlobalLight light)
     {
@@ -114,7 +114,7 @@ public class MapLightsContainer : ILightsContainer, IComparer<PointLight>, IComp
         return d0.CompareTo(d1);
     }
 
-    public int Compare(SpotLight x, SpotLight y)
+    public int Compare(SpotLight2D x, SpotLight2D y)
     {
         var p0 = new Vector2(x.Position.X, x.Position.Y);
         var p1 = new Vector2(y.Position.X, y.Position.Y);

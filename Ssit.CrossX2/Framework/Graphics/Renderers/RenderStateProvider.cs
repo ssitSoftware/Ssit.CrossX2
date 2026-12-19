@@ -21,4 +21,4 @@ internal class RenderStateProvider : IRenderStateProvider
         var vec = Vector3.TransformNormal(Vector3.Normalize(new Vector3(new Vector2(1, 1), 0)), _state.Transform);
         Scale = vec.Length();
     }
-}
+}   

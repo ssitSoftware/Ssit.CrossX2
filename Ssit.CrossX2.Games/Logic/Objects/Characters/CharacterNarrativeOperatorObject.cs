@@ -146,16 +146,12 @@ public abstract class CharacterNarrativeOperatorObject<TCharacter> : CharacterOb
             FaceLeft = faceLeft;
         });
         
+        // StartConversation removes the NPC as the temporary target when the narration ends, so the camera eases
+        // back to its primary target (the player, with the offset and follow factor the game set for it).
         await npc.StartConversation(Body.Position.X, conversationId);
 
-        var tcs = new TaskCompletionSource();
-        _camera.SetTemporaryTarget(this, new Vector2(0, -2f), 5, () =>
-        {
-            tcs.SetResult();
-        }, TimeSpan.Zero);
-
-        await Task.Delay(50);
-        await Task.WhenAny(tcs.Task, Task.Delay(200));
+        // Gives the camera time to return before the player can move again.
+        await Task.Delay(200);
         
         _actionScheduler.Schedule(() =>
         {
