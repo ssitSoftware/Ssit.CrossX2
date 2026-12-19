@@ -41,6 +41,8 @@ public class AnimatedMeshSampleComponent(IRenderer renderer, IIoCContainer conta
     public void Draw()
     {
         renderer.Clear(RgbaColor.Black);
+        
+        renderer.StateManager.SaveState();
 
         renderer.LightingManager.EnableLighting(true);
         renderer.LightingManager.SetAmbientLight(new RgbaColor(64, 64, 64));
@@ -53,7 +55,6 @@ public class AnimatedMeshSampleComponent(IRenderer renderer, IIoCContainer conta
             new SpotLight3D(new Vector3(-3f, 2f, 3f), new Vector3(3f, -1.5f, -3f), OuterAngle: 25f, InnerAngle: 15f, Radius: 10f, RgbaColor.Cyan, 1.5f)
         ]);
         renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.White, 1f, new Vector3(0, -5, -5))]);
-
         
         renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 2, 5), Vector3.Zero);
         renderer.StateManager.Transform(Matrix4x4.CreateRotationY(_rotation));
