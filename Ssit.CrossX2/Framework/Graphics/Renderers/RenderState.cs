@@ -5,6 +5,8 @@ namespace Ssit.CrossX2.Framework.Graphics.Renderers;
 internal struct RenderState()
 {
     public Matrix4x4 Transform = Matrix4x4.Identity;
+    // View * Projection for 3D rendering; set only by Set3DRendering, unused in 2D.
+    public Matrix4x4 ViewProjection = Matrix4x4.Identity;
     public BlendMode BlendMode = BlendMode.AlphaBlend;
     public TextureFilter TextureFilter = TextureFilter.Point;
     public RectangleF? ClipRect = null; 

@@ -33,6 +33,9 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         
         EndCurrentGpuRenderPass();
         CurrentOutputTarget = newRt;
+
+        // Depth buffers are shared by size, so whatever is in there belongs to another target.
+        _depthClearPending = true;
     }
 
     private readonly StateManager _stateManager;
@@ -56,6 +59,20 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     // Offscreen texture the frame is drawn into instead of the swapchain texture (see Present).
     private SDL_GPUTexture* _backBuffer;
     private Size _backBufferSize;
+
+    // Depth buffers for 3D render passes, one per output target size, created on first 3D use.
+    private readonly Dictionary<Size, IntPtr> _depthBuffers = new();
+
+    // Set by Clear, target switches and frame end: the next 3D render pass clears depth instead of loading it.
+    private bool _depthClearPending = true;
+
+    // True when the current GPU render pass has the depth buffer attached (3D pass).
+    private bool _currentPassHasDepth;
+
+    /// <summary>
+    /// Depth format used by 3D render passes. Every pipeline bound inside a 3D pass must declare it.
+    /// </summary>
+    public SDL_GPUTextureFormat DepthFormat { get; }
 
     /// <summary>
     /// The shared per-frame command buffer, acquired on first use. It never holds a swapchain texture
@@ -185,6 +202,10 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         }
 
         SubmitCommandBuffer();
+
+        // Next frame starts with a fresh depth buffer even when the app never calls Clear.
+        _depthClearPending = true;
+
         return swapchainTexture != null;
     }
 
@@ -198,6 +219,70 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         _backBuffer = null;
         _backBufferSize = Size.Zero;
         DefaultOutputTarget = SdlGpuRenderTargetStruct.Null;
+
+        ReleaseDepthBuffers();
+    }
+
+    /// <summary>
+    /// Releases all depth buffers; they are recreated lazily by the next 3D render pass.
+    /// </summary>
+    public void ReleaseDepthBuffers()
+    {
+        foreach (var depthBuffer in _depthBuffers.Values)
+        {
+            // SDL defers the actual release until command buffers using it have completed.
+            SDL_ReleaseGPUTexture(Device, (SDL_GPUTexture*)depthBuffer);
+        }
+
+        _depthBuffers.Clear();
+        _depthClearPending = true;
+    }
+
+    private SDL_GPUTexture* GetDepthBuffer(Size size)
+    {
+        if (_depthBuffers.TryGetValue(size, out var existing))
+            return (SDL_GPUTexture*)existing;
+
+        var createInfo = new SDL_GPUTextureCreateInfo
+        {
+            type = SDL_GPUTextureType.SDL_GPU_TEXTURETYPE_2D,
+            format = DepthFormat,
+            usage = SDL_GPUTextureUsageFlags.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+            width = (uint)size.Width,
+            height = (uint)size.Height,
+            layer_count_or_depth = 1,
+            num_levels = 1,
+            sample_count = SDL_GPUSampleCount.SDL_GPU_SAMPLECOUNT_1,
+        };
+
+        var depthBuffer = SDL_CreateGPUTexture(Device, &createInfo);
+
+        if (depthBuffer is null)
+            throw new InvalidOperationException($"SDL_CreateGPUTexture (depth buffer) failed: {SDL_GetError()}");
+
+        _depthBuffers[size] = (IntPtr)depthBuffer;
+        _depthClearPending = true;
+
+        return depthBuffer;
+    }
+
+    private SDL_GPUTextureFormat ChooseDepthFormat()
+    {
+        // D32_FLOAT gives the best precision; one of D32_FLOAT / D24_UNORM is guaranteed, D16_UNORM is the last resort.
+        SDL_GPUTextureFormat[] candidates =
+        [
+            SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+            SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_D24_UNORM,
+            SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_D16_UNORM,
+        ];
+
+        foreach (var format in candidates)
+        {
+            if (SDL_GPUTextureSupportsFormat(Device, format, SDL_GPUTextureType.SDL_GPU_TEXTURETYPE_2D, SDL_GPUTextureUsageFlags.SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET))
+                return format;
+        }
+
+        return SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_D16_UNORM;
     }
 
     public SdlGpuRenderTargetStruct CurrentOutputTarget
@@ -229,6 +314,8 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
             "vulkan" => SdlGpuBackendType.Vulkan,
             _ => throw new ArgumentOutOfRangeException(nameof(driver), driver, null)
         };
+
+        DepthFormat = ChooseDepthFormat();
         
         _stateManager = new StateManager(this);
         _lightingManager =  new LightingManager(this);
@@ -255,9 +342,26 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         }
     }
 
+    /// <summary>
+    /// Returns the current GPU render pass, restarting it when its depth attachment does not match the requested mode.
+    /// 2D pipelines have no depth target and 3D pipelines need one, so they can't share a pass.
+    /// The render queue must already be flushed (state changes do that before the 3D mode switches).
+    /// </summary>
+    internal SDL_GPURenderPass* GetGpuRenderPass(bool depth)
+    {
+        if (_gpuRenderPass != null && _currentPassHasDepth != depth)
+        {
+            EndCurrentGpuRenderPass(false);
+        }
+
+        BeginNewRenderPass(depth: depth);
+        return _gpuRenderPass;
+    }
+
     public void Clear(RgbaColor color)
     {
         EndCurrentGpuRenderPass();
+        _depthClearPending = true;
         BeginNewRenderPass(color);
     }
     
@@ -277,10 +381,12 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     
     public void Flush() => EndCurrentGpuRenderPass();
 
-    public void BeginNewRenderPass(RgbaColor? clearColor = null)
+    public void BeginNewRenderPass(RgbaColor? clearColor = null, bool? depth = null)
     {
         if (_gpuRenderPass != null)
             return;
+
+        var useDepth = depth ?? RenderStateProvider.Render3D;
         
         var clrClr =  clearColor ?? RgbaColor.Transparent;
         
@@ -293,10 +399,32 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         };
 
         RenderPassCount++;
-        _gpuRenderPass = SDL_BeginGPURenderPass(CommandBuffer, &colorTargetInfo, 1, null);
+
+        if (useDepth)
+        {
+            // Depth is loaded across passes (queue flushes split a frame into many passes) and cleared only when pending.
+            var depthTargetInfo = new SDL_GPUDepthStencilTargetInfo
+            {
+                texture = GetDepthBuffer(CurrentOutputTarget.Size),
+                clear_depth = 1f,
+                load_op = _depthClearPending ? SDL_GPULoadOp.SDL_GPU_LOADOP_CLEAR : SDL_GPULoadOp.SDL_GPU_LOADOP_LOAD,
+                store_op = SDL_GPUStoreOp.SDL_GPU_STOREOP_STORE,
+                stencil_load_op = SDL_GPULoadOp.SDL_GPU_LOADOP_DONT_CARE,
+                stencil_store_op = SDL_GPUStoreOp.SDL_GPU_STOREOP_DONT_CARE,
+            };
+
+            _depthClearPending = false;
+            _gpuRenderPass = SDL_BeginGPURenderPass(CommandBuffer, &colorTargetInfo, 1, &depthTargetInfo);
+        }
+        else
+        {
+            _gpuRenderPass = SDL_BeginGPURenderPass(CommandBuffer, &colorTargetInfo, 1, null);
+        }
 
         if (_gpuRenderPass == null)
             throw new InvalidOperationException($"SDL_BeginGPURenderPass failed: {SDL_GetError()}");
+
+        _currentPassHasDepth = useDepth;
 
         ApplyClipRect();
     }

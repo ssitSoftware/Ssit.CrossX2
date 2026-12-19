@@ -16,6 +16,9 @@ internal static unsafe class GpuVertexLayout
         if (components.HasFlag(VertexComponents.Color))
             stride += sizeof(RgbaColor);
 
+        if (components.HasFlag(VertexComponents.Normal))
+            stride += sizeof(Vector3);
+
         if (components.HasFlag(VertexComponents.Texture))
             stride += sizeof(Vector2);
 
@@ -38,6 +41,7 @@ internal static unsafe class GpuVertexLayout
         int count = 0;
         if (components.HasFlag(VertexComponents.Position)) count++;
         if (components.HasFlag(VertexComponents.Color)) count++;
+        if (components.HasFlag(VertexComponents.Normal)) count++;
         if (components.HasFlag(VertexComponents.Texture)) count++;
 
         var attributes = new SDL_GPUVertexAttribute[count];
@@ -69,6 +73,20 @@ internal static unsafe class GpuVertexLayout
             };
             location++;
             offset += (uint)sizeof(RgbaColor);
+        }
+
+        // Normal sits between color and texture coordinates, matching the VertexPcnt field order.
+        if (components.HasFlag(VertexComponents.Normal))
+        {
+            attributes[location] = new SDL_GPUVertexAttribute
+            {
+                location = location,
+                buffer_slot = bufferSlot,
+                format = SDL_GPUVertexElementFormat.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+                offset = offset,
+            };
+            location++;
+            offset += (uint)sizeof(Vector3);
         }
 
         if (components.HasFlag(VertexComponents.Texture))

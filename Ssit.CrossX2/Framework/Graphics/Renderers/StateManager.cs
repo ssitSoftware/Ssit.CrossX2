@@ -24,10 +24,12 @@ public class StateManager : IStateManager
         var clipRect = _state.ClipRect;
         var transform = _state.Transform;
         var tintColor = _state.TintColor;
+        var render3D = _state.Render3D;
+        var viewProjection = _state.ViewProjection;
         
         _state = _savedStates.Pop();
         
-        if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor)
+        if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection)
         {
             OnStateUpdated();
         }
@@ -86,8 +88,10 @@ public class StateManager : IStateManager
 
     public void Set3DRendering(Matrix4x4 viewProjectionMatrix)
     {
+        // Transform becomes the world transform (starting from identity); the camera lives in its own matrix.
         _state.Render3D = true;
-        _state.Transform = viewProjectionMatrix;
+        _state.Transform = Matrix4x4.Identity;
+        _state.ViewProjection = viewProjectionMatrix;
 
         OnStateUpdated();
     }

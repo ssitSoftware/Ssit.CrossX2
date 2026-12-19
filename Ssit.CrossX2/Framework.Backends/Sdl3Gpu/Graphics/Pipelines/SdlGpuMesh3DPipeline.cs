@@ -1,0 +1,296 @@
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using SDL;
+using Ssit.CrossX2.Framework.Graphics;
+using Ssit.CrossX2.Framework.Graphics.Lighting;
+using static SDL.SDL3;
+
+namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
+
+/// <summary>
+/// Pipeline for 3D meshes (<see cref="VertexPcnt"/> vertices). The transform it receives is the full
+/// World * View * Projection matrix; the world matrix alone (<see cref="IRenderStateProvider.Transform"/>)
+/// is used to light in world space. It is always lit: ambient, global, point and 3D spot lights;
+/// with lighting disabled it gets white ambient and no lights.
+/// It always samples a diffuse texture: a built-in 1x1 white one when none is bound.
+/// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
+/// </summary>
+internal sealed unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
+{
+    private readonly SdlGpuRenderer _gpuRenderer;
+    private readonly SDL_GPUDevice* _device;
+    private readonly SDL_GPUGraphicsPipeline*[] _pipelines = new SDL_GPUGraphicsPipeline*[SdlGpuBlendStateFactory.AllModes.Length];
+
+    private readonly SDL_GPUTexture* _whiteTexture;
+    private readonly SDL_GPUSampler* _linearSampler;
+    private readonly SDL_GPUSampler* _pointSampler;
+
+    public SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType)
+    {
+        _gpuRenderer = gpuRenderer;
+        _device = gpuRenderer.Device;
+
+        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 1);
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 1, numUniformBuffers: 1);
+
+        if (vertexShader == null || fragmentShader == null)
+            throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
+
+        var vertexBufferDescriptions = stackalloc SDL_GPUVertexBufferDescription[1];
+        vertexBufferDescriptions[0] = GpuVertexLayout.CreateVertexBufferDescription(VertexPcnt.Components);
+
+        var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(VertexPcnt.Components);
+
+        var swapchainFormat = SDL_GetGPUSwapchainTextureFormat(_device, gpuRenderer.Window);
+
+        var colorTargetDescriptions = stackalloc SDL_GPUColorTargetDescription[1];
+
+        fixed (SDL_GPUVertexAttribute* vertexAttributes = vertexAttributesManaged)
+        {
+            foreach (var blendMode in SdlGpuBlendStateFactory.AllModes)
+            {
+                colorTargetDescriptions[0] = new SDL_GPUColorTargetDescription
+                {
+                    format = swapchainFormat,
+                    blend_state = SdlGpuBlendStateFactory.Create(blendMode),
+                };
+
+                var pipelineCreateInfo = new SDL_GPUGraphicsPipelineCreateInfo
+                {
+                    vertex_shader = vertexShader,
+                    fragment_shader = fragmentShader,
+                    primitive_type = primitiveType,
+                    vertex_input_state = new SDL_GPUVertexInputState
+                    {
+                        vertex_buffer_descriptions = vertexBufferDescriptions,
+                        num_vertex_buffers = 1,
+                        vertex_attributes = vertexAttributes,
+                        num_vertex_attributes = (uint)vertexAttributesManaged.Length,
+                    },
+                    rasterizer_state = new SDL_GPURasterizerState
+                    {
+                        fill_mode = SDL_GPUFillMode.SDL_GPU_FILLMODE_FILL,
+                        cull_mode = SDL_GPUCullMode.SDL_GPU_CULLMODE_BACK,
+                        front_face = SDL_GPUFrontFace.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
+                    },
+                    depth_stencil_state = new SDL_GPUDepthStencilState
+                    {
+                        compare_op = SDL_GPUCompareOp.SDL_GPU_COMPAREOP_LESS,
+                        enable_depth_test = true,
+                        enable_depth_write = true,
+                        enable_stencil_test = false,
+                    },
+                    target_info = new SDL_GPUGraphicsPipelineTargetInfo
+                    {
+                        color_target_descriptions = colorTargetDescriptions,
+                        num_color_targets = 1,
+                        depth_stencil_format = gpuRenderer.DepthFormat,
+                        has_depth_stencil_target = true,
+                    },
+                };
+
+                var pipeline = SDL_CreateGPUGraphicsPipeline(_device, &pipelineCreateInfo);
+
+                if (pipeline == null)
+                    throw new InvalidOperationException($"SDL_CreateGPUGraphicsPipeline failed: {SDL_GetError()}");
+
+                _pipelines[(int)blendMode] = pipeline;
+            }
+        }
+
+        SDL_ReleaseGPUShader(_device, vertexShader);
+        SDL_ReleaseGPUShader(_device, fragmentShader);
+
+        _whiteTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 255, 255, 255, 255);
+
+        // Mesh UVs commonly go outside 0..1 (tiling), so 3D samplers repeat instead of clamping.
+        _linearSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_LINEAR, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR);
+        _pointSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_NEAREST, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST);
+    }
+
+    public void Bind(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUTexture*[] textures, Matrix4x4 transform)
+    {
+        SDL_BindGPUGraphicsPipeline(renderPass, _pipelines[(int)_gpuRenderer.RenderStateProvider.BlendMode]);
+
+        var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
+        var glow = textures.Length > ISdlGpuPipeline.GlowTexture ? textures[ISdlGpuPipeline.GlowTexture] : null;
+
+        SDL_GPUTexture* texture;
+        var globalColor = Vector4.One;
+        var glowPass = _gpuRenderer.CurrentPass == RenderPass.Glow;
+
+        if (glowPass && glow != null)
+        {
+            texture = glow;
+        }
+        else
+        {
+            texture = diffuse != null ? diffuse : _whiteTexture;
+
+            // Without a glow map the mesh only occludes glow behind it (same as the 2D texture pipeline).
+            if (glowPass)
+                globalColor = new Vector4(0f, 0f, 0f, 1f);
+        }
+
+        // In 3D mode the state transform is the world matrix (the camera is in ViewProjection).
+        var world = _gpuRenderer.RenderStateProvider.Transform;
+
+        // Normals need the inverse transpose of the world matrix, so non-uniform scale keeps them perpendicular.
+        var normalMatrix = Matrix4x4.Invert(world, out var inverseWorld) ? Matrix4x4.Transpose(inverseWorld) : world;
+        normalMatrix.Translation = Vector3.Zero;
+
+        var vertexUniforms = new VertexUniforms
+        {
+            WorldViewProjection = transform,
+            World = world,
+            NormalMatrix = normalMatrix,
+            GlobalColor = globalColor,
+        };
+        SDL_PushGPUVertexUniformData(commandBuffer, 0, (IntPtr)(&vertexUniforms), (uint)sizeof(VertexUniforms));
+
+        var sampler = _gpuRenderer.RenderStateProvider.TextureFilter == TextureFilter.Point ? _pointSampler : _linearSampler;
+
+        var samplerBinding = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
+        SDL_BindGPUFragmentSamplers(renderPass, 0, &samplerBinding, 1);
+
+        // Glow is emissive: it must not be darkened by the scene lighting.
+        var lightingUniforms = CreateLightingUniforms(useLighting: !glowPass);
+        SDL_PushGPUFragmentUniformData(commandBuffer, 0, (IntPtr)(&lightingUniforms), (uint)sizeof(LightingUniforms));
+    }
+
+    private LightingUniforms CreateLightingUniforms(bool useLighting)
+    {
+        var lightingManager = (LightingManager)_gpuRenderer.LightingManager;
+
+        if (!useLighting || !lightingManager.LightingEnabled)
+        {
+            // Lighting off: white ambient, no lights - the shader then outputs the unlit color.
+            return new LightingUniforms { Ambient = Vector4.One };
+        }
+
+        var ambient = lightingManager.AmbientLight;
+        var uniforms = new LightingUniforms
+        {
+            Ambient = new Vector4(ambient.Rf, ambient.Gf, ambient.Bf, 0f),
+        };
+
+        var pointCount = Math.Min(lightingManager.PointLightsCount, ILightingManager.MaxPointLights);
+
+        for (var i = 0; i < pointCount; i++)
+        {
+            var light = lightingManager.PointLights[i];
+
+            // 1 / radius is precomputed here so the shader needs no division per fragment.
+            uniforms.PointPositionInvRadius[i] = new Vector4(light.Position, 1f / MathF.Max(light.Radius, 0.0001f));
+            uniforms.PointColorIntensity[i] = new Vector4(light.Color.Rf, light.Color.Gf, light.Color.Bf, light.Intensity);
+        }
+
+        var spotCount = Math.Min(lightingManager.SpotLights3DCount, ILightingManager.MaxSpotLights);
+
+        for (var i = 0; i < spotCount; i++)
+        {
+            var spot = lightingManager.SpotLights3D[i];
+
+            // Angles are half-angles of the cone in degrees, like SpotLight2D.
+            var direction = spot.Direction.LengthSquared() > 1e-8f ? Vector3.Normalize(spot.Direction) : -Vector3.UnitY;
+            var cosOuter = MathF.Cos(spot.OuterAngle * MathF.PI / 180f);
+            var cosInner = MathF.Cos(spot.InnerAngle * MathF.PI / 180f);
+
+            uniforms.SpotPositionInvRadius[i] = new Vector4(spot.Position, 1f / MathF.Max(spot.Radius, 0.0001f));
+            uniforms.SpotDirectionCosOuter[i] = new Vector4(direction, cosOuter);
+            uniforms.SpotColorIntensity[i] = new Vector4(spot.Color.Rf, spot.Color.Gf, spot.Color.Bf, spot.Intensity);
+            uniforms.SpotParams[i] = new Vector4(1f / MathF.Max(cosInner - cosOuter, 0.0001f), spot.BulbRadius * spot.BulbRadius, 0f, 0f);
+        }
+
+        var globalCount = Math.Min(lightingManager.GlobalLightsCount, ILightingManager.MaxGlobalLights);
+
+        for (var i = 0; i < globalCount; i++)
+        {
+            var global = lightingManager.GlobalLights[i];
+            uniforms.GlobalColorIntensity[i] = new Vector4(global.Color.Rf, global.Color.Gf, global.Color.Bf, global.Intensity);
+
+            // Direction is where the light travels (like a sun). Zero direction = non-directional,
+            // the light then adds uniformly like ambient (w = 0).
+            uniforms.GlobalDirection[i] = global.Direction.LengthSquared() > 1e-8f
+                ? new Vector4(Vector3.Normalize(global.Direction), 1f)
+                : Vector4.Zero;
+        }
+
+        uniforms.LightCounts = new Vector4(pointCount, spotCount, globalCount, 0f);
+
+        return uniforms;
+    }
+
+    private SDL_GPUSampler* CreateSampler(SDL_GPUFilter filter, SDL_GPUSamplerMipmapMode mipmapMode)
+    {
+        var createInfo = new SDL_GPUSamplerCreateInfo
+        {
+            min_filter = filter,
+            mag_filter = filter,
+            mipmap_mode = mipmapMode,
+            address_mode_u = SDL_GPUSamplerAddressMode.SDL_GPU_SAMPLERADDRESSMODE_REPEAT,
+            address_mode_v = SDL_GPUSamplerAddressMode.SDL_GPU_SAMPLERADDRESSMODE_REPEAT,
+            address_mode_w = SDL_GPUSamplerAddressMode.SDL_GPU_SAMPLERADDRESSMODE_REPEAT,
+        };
+
+        var sampler = SDL_CreateGPUSampler(_device, &createInfo);
+
+        if (sampler == null)
+            throw new InvalidOperationException($"SDL_CreateGPUSampler failed: {SDL_GetError()}");
+
+        return sampler;
+    }
+
+    public void Dispose()
+    {
+        SDL_ReleaseGPUSampler(_device, _linearSampler);
+        SDL_ReleaseGPUSampler(_device, _pointSampler);
+        SDL_ReleaseGPUTexture(_device, _whiteTexture);
+
+        foreach (var pipeline in _pipelines)
+        {
+            if (pipeline != null)
+                SDL_ReleaseGPUGraphicsPipeline(_device, pipeline);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct VertexUniforms
+    {
+        public Matrix4x4 WorldViewProjection;
+        public Matrix4x4 World;        // world (model) matrix, for world-space positions
+        public Matrix4x4 NormalMatrix; // inverse transpose of World, translation cleared
+        public Vector4 GlobalColor;
+    }
+
+    // Kept separate from the 2D lighting uniforms: those lights live in the screen plane, these in 3D world space.
+    // Must match LightingUniforms in Mesh3D.frag.metal / Mesh3D.frag.hlsl.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LightingUniforms
+    {
+        public Vector4 Ambient;                    // rgb = ambient color, a unused
+        public LightArray PointPositionInvRadius;  // xyz = world position, w = 1 / radius
+        public LightArray PointColorIntensity;     // rgb = color, a = intensity
+        public LightArray SpotPositionInvRadius;   // xyz = world position, w = 1 / radius
+        public LightArray SpotDirectionCosOuter;   // xyz = normalized direction, w = cos(outerAngle)
+        public LightArray SpotColorIntensity;      // rgb = color, a = intensity
+        public LightArray SpotParams;              // x = 1 / (cos(innerAngle) - cos(outerAngle)), y = bulbRadius^2, zw unused
+        public GlobalLightArray GlobalColorIntensity; // rgb = color, a = intensity
+        public GlobalLightArray GlobalDirection;   // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
+        public Vector4 LightCounts;                // x = point count, y = spot count, z = global count, w unused
+    }
+
+    // Point and spot arrays share this type; both limits are 8, as hardcoded in the shaders.
+    [InlineArray(ILightingManager.MaxPointLights)]
+    private struct LightArray
+    {
+        private Vector4 _element;
+    }
+
+    [InlineArray(ILightingManager.MaxGlobalLights)]
+    private struct GlobalLightArray
+    {
+        private Vector4 _element;
+    }
+}

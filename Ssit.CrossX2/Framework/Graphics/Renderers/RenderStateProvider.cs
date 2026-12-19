@@ -7,10 +7,12 @@ internal class RenderStateProvider : IRenderStateProvider
     private RenderState _state;
     
     public Matrix4x4 Transform => _state.Transform;
+    public Matrix4x4 ViewProjection => _state.ViewProjection;
     public BlendMode BlendMode => _state.BlendMode;
     public TextureFilter TextureFilter => _state.TextureFilter;
     public RectangleF? ClipRect => _state.ClipRect;
     public RgbaColor TintColor => _state.TintColor;
+    public bool Render3D => _state.Render3D;
     
     public float Scale { get; private set; }
 

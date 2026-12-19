@@ -31,4 +31,14 @@ public interface IRenderStateProvider
     /// Color all drawing is multiplied with.
     /// </summary>
     RgbaColor TintColor { get; }
+    /// <summary>
+    /// View * Projection matrix set by <see cref="IStateManager.Set3DRendering"/>. Only meaningful when
+    /// <see cref="Render3D"/> is true; 3D geometry is then drawn with <see cref="Transform"/> * ViewProjection.
+    /// </summary>
+    Matrix4x4 ViewProjection { get; }
+    /// <summary>
+    /// True when 3D rendering is enabled (see <see cref="IStateManager.Set3DRendering"/>).
+    /// <see cref="Transform"/> is then the world matrix and <see cref="ViewProjection"/> the camera.
+    /// </summary>
+    bool Render3D { get; }
 }

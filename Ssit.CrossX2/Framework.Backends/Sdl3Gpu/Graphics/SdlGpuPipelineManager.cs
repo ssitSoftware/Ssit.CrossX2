@@ -10,6 +10,7 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
     private const byte Lighting = 1;
     private const byte Texture = 2;
     private const byte Lines = 4;
+    private const byte Mesh3D = 8;
 
     private readonly Dictionary<byte, ISdlGpuPipeline> _pipelines = new();
 
@@ -19,9 +20,19 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
 
         byte type = 0;
 
-        if (texturedRendering) type |= Texture;
-        if (manager.LightingEnabled) type |= Lighting;
-        if (primitiveType == PrimitiveType.Lines) type |= Lines;
+        if (renderer.RenderStateProvider.Render3D)
+        {
+            // The 3D pipeline is always lit (white ambient when lighting is off) and always textured
+            // (built-in white texture when none is given), so only the primitive type matters.
+            type = Mesh3D;
+            if (primitiveType == PrimitiveType.Lines) type |= Lines;
+        }
+        else
+        {
+            if (texturedRendering) type |= Texture;
+            if (manager.LightingEnabled) type |= Lighting;
+            if (primitiveType == PrimitiveType.Lines) type |= Lines;
+        }
 
         if (_pipelines.TryGetValue(type, out var pipeline)) return pipeline;
 
@@ -52,6 +63,12 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
 
             case Texture | Lighting:
                 return ioCContainer.IoCConstruct<SdlGpuTextureLightingPipeline>();
+
+            case Mesh3D:
+                return ioCContainer.IoCConstruct<SdlGpuMesh3DPipeline>(SDL_GPUPrimitiveType.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST);
+
+            case Mesh3D | Lines:
+                return ioCContainer.IoCConstruct<SdlGpuMesh3DPipeline>(SDL_GPUPrimitiveType.SDL_GPU_PRIMITIVETYPE_LINELIST);
         }
 
         return null;

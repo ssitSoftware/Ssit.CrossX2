@@ -30,12 +30,25 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
             throw new ArgumentException($"Cannot draw lines with texture", nameof(type));
         }
 
+        var render3D = renderer.RenderStateProvider.Render3D;
+
+        if (render3D && components != VertexPcnt.Components)
+        {
+            throw new InvalidOperationException(
+                $"3D rendering requires {nameof(VertexPcnt)} vertices ({VertexPcnt.Components}), got {components}. " +
+                "Sprites, text and geometry from the render queue are 2D only - restore the 2D state before drawing them.");
+        }
+
         var pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type);
         
         var commandBuffer = renderer.CommandBuffer;
-        var renderPass = renderer.CurrentGpuRenderPass;
+        // 3D passes carry the depth buffer, 2D passes don't; switching mode restarts the pass.
+        var renderPass = renderer.GetGpuRenderPass(render3D);
 
-        var transform = renderer.RenderStateProvider.Transform;
+        var stateProvider = renderer.RenderStateProvider;
+
+        // 3D: Transform is the world matrix, so pipelines get World * View * Projection.
+        var transform = render3D ? stateProvider.Transform * stateProvider.ViewProjection : stateProvider.Transform;
         
         pipeline.Bind(commandBuffer, renderPass, _sdlGpuTextures, transform);
         
