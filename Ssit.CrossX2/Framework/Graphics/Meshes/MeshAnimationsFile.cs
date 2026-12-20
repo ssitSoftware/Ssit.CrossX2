@@ -12,16 +12,22 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// <code>
 /// 000 - 072  walk
 /// 072 - 120  strafe left
-/// fps 30        (optional: frame rate of the numbers)
+/// fps 60        (optional: playback frame rate)
 /// </code>
 /// Ranges are inclusive frame numbers; a name is the rest of the line and may contain spaces. Blank lines and
-/// comments (<c>#</c>, <c>//</c>) are ignored. Frames are the key time units of a .x file (its ticks); glTF times are
-/// seconds, so there a frame is 1/30 s unless an <c>fps</c> line says otherwise.
+/// comments (<c>#</c>, <c>//</c>) are ignored.
+/// <para>
+/// .x files: frames are the key time units of the file, so the ranges always cut where the numbers say. The optional
+/// <c>fps</c> line sets how many of those frames play per second (the sequences are re-timed); without it the file's
+/// AnimTicksPerSecond (or the inferred rate, 30 for frame-numbered keys) is kept.
+/// glTF files are timed in seconds: frame N is at N / fps seconds (fps 30 by default) and playback stays real-time.
+/// </para>
 /// The source timeline is the mesh's first animation (exporters often put all clips into one, e.g. "Anim-1").
 /// </summary>
 internal static partial class MeshAnimationsFile
 {
     private const string Extension = ".animations.txt";
+    private const double DefaultFramesPerSecond = 30;
 
     private sealed record Range(string Name, double Start, double End, int Line);
 
@@ -66,7 +72,14 @@ internal static partial class MeshAnimationsFile
         if (mesh.Animations.Count == 0)
             throw new InvalidDataException($"'{path}': the mesh has no animation to cut sequences from.");
 
-        mesh.ReplaceAnimations(Split(mesh.Animations[0], ranges, fps ?? mesh.AnimationFramesPerSecond));
+        // Key-unit formats (.x): locate the frames in key units, then re-time them to play at fps.
+        // Seconds-based formats (glTF): frame N is at N / fps seconds, timing unchanged.
+        var keyRate = mesh.AnimationFramesPerSecond;
+        var playbackRate = fps ?? keyRate ?? DefaultFramesPerSecond;
+        var locateRate = keyRate ?? playbackRate;
+        var timeScale = keyRate is { } k ? (float)(k / playbackRate) : 1f;
+
+        mesh.ReplaceAnimations(Split(mesh.Animations[0], ranges, locateRate, timeScale));
     }
 
     private static (List<Range> Ranges, double? Fps) Parse(string text, string path)
@@ -117,16 +130,17 @@ internal static partial class MeshAnimationsFile
         return (ranges, fps);
     }
 
-    private static MeshAnimation[] Split(MeshAnimation source, List<Range> ranges, double fps) =>
+    private static MeshAnimation[] Split(MeshAnimation source, List<Range> ranges, double locateRate, float timeScale) =>
         ranges.Select(r => new MeshAnimation(r.Name,
-                source.Channels.Select(c => Slice(c, (float)(r.Start / fps), (float)(r.End / fps))).ToArray()))
+                source.Channels.Select(c => Slice(c, (float)(r.Start / locateRate), (float)(r.End / locateRate), timeScale)).ToArray()))
             .ToArray();
 
     /// <summary>
     /// Keys of <paramref name="channel"/> between <paramref name="from"/> and <paramref name="to"/> seconds, shifted to
-    /// start at 0. The range ends are sampled, so the sequence starts and ends exactly on its frames.
+    /// start at 0 and multiplied by <paramref name="timeScale"/> (playback rate change). The range ends are sampled,
+    /// so the sequence starts and ends exactly on its frames.
     /// </summary>
-    private static MeshAnimationChannel Slice(MeshAnimationChannel channel, float from, float to)
+    private static MeshAnimationChannel Slice(MeshAnimationChannel channel, float from, float to, float timeScale)
     {
         var times = new List<float> { 0f };
         var values = new List<Vector4> { channel.Sample(from) };
@@ -143,11 +157,11 @@ internal static partial class MeshAnimationsFile
                 if (time <= from || time >= to)
                     continue;
 
-                times.Add(time - from);
+                times.Add((time - from) * timeScale);
                 values.Add(cubic ? channel.Values[k * 3 + 1] : channel.Values[k]);
             }
 
-            times.Add(to - from);
+            times.Add((to - from) * timeScale);
             values.Add(channel.Sample(to));
         }
 

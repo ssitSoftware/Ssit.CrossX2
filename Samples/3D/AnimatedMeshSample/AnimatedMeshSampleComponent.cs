@@ -54,7 +54,7 @@ public class AnimatedMeshSampleComponent(SampleServices services)
             Textures = _meshTextures.Select(t=>t.Resource).ToArray()
         });
 
-        _animator!.BlendDuration = 0.25f;
+        _animator!.BlendDuration = 0.2f;
         _animator.Handler = this;
 
         if (_animator.Sequences.Count > 0)

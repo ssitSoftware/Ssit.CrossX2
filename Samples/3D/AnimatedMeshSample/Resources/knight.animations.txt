@@ -1,3 +1,4 @@
+fps 45
 000 - 005     t-pose	        
 010 - 080     walk            
 090 - 160     walk_backwards       

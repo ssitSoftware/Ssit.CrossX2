@@ -169,8 +169,9 @@ Many exporters put all clips into one animation timeline (e.g. `Anim-1`). A side
 - Each range is cut out of the mesh's first animation: channels are sampled exactly at the range ends, the keys in between
   are kept, and the sequence starts at time 0. The slices become `Mesh.Animations` (and the animator's `Sequences`)
   in place of the original timeline.
-- Frames are the key time units of a `.x` file; glTF times are seconds, so there a frame is 1/30 s.
-  An optional `fps 30` line sets the frame rate explicitly.
+- Frames are the key time units of a `.x` file, so ranges always cut where the numbers say. They play at the file's
+  `AnimTicksPerSecond`, or, when it is missing, 30 fps for frame-numbered keys. An optional `fps 60` line sets the
+  playback rate (the sequences are re-timed). glTF times are seconds: frame N is at N / fps seconds (30 by default).
 - Malformed lines, duplicate names or an end before the start fail the load with the file name and line number.
 
 Not supported yet: morph targets, more than four joints per glTF vertex (`JOINTS_1`/`WEIGHTS_1`).

@@ -54,10 +54,11 @@ public sealed class Mesh : IDisposable
     public IReadOnlyList<MeshAnimation> Animations { get; private set; }
 
     /// <summary>
-    /// Frame rate of the frame numbers in a <c>Name.animations.txt</c> sidecar file: the key time units of the
-    /// source file (.x ticks), 30 for formats timed in seconds (glTF).
+    /// For formats whose key times are frame (tick) numbers (.x): the rate the animations were timed with, i.e. key
+    /// units per second. Frame numbers in a <c>Name.animations.txt</c> sidecar are these key units.
+    /// Null for formats timed in seconds (glTF).
     /// </summary>
-    internal double AnimationFramesPerSecond { get; set; } = 30;
+    internal double? AnimationFramesPerSecond { get; set; }
 
     /// <summary>
     /// True when the mesh has at least one animation.
