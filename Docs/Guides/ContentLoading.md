@@ -59,7 +59,7 @@ The default content manager registers loaders for:
 - `Sprite`
 - `SpriteEx`
 - `DualTexture`
-- `Mesh` (glTF 2.0: `.glb`, or `.gltf` with embedded or neighbouring buffers)
+- `Mesh` (glTF 2.0: `.glb`, or `.gltf` with embedded or neighbouring buffers; DirectX `.x`: text, binary or MSZip compressed)
 
 Texture loading supports related map files next to the diffuse image:
 
@@ -68,15 +68,28 @@ Texture loading supports related map files next to the diffuse image:
 - `Name.light.png` for light.
 - `Name.glow.png` for combined glow/light behavior.
 
-Mesh loading creates one `IMeshObject` per glTF primitive and one `ITexture` per textured material
-(base color as the diffuse map, emissive texture as the glow map). Node transforms are kept per `MeshPart`,
-and `Mesh.Bounds` gives the model-space bounding box. Draw it in 3D mode:
+The format is detected from the file content. Mesh loading creates one `IMeshObject` per glTF primitive
+(per material of a `.x` mesh). Node transforms are kept per `MeshPart`, and `Mesh.Bounds` gives the
+model-space bounding box. `.x` files are converted from left-handed to the engine's right-handed space.
+
+### Mesh textures
+
+Textures are not part of the geometry. `Mesh.Textures` is a `MeshTextureDescriptor` with one
+`MeshTextureSlot` per texture the parts use (`MeshPart.TextureIndex` indexes the slots):
+
+- Embedded textures (GLB buffer views, data URIs) are loaded with the mesh: `slot.Texture` is set and owned by the mesh
+  (glTF base color as the diffuse map, emissive texture as the glow map).
+- External texture files (a `.x` `TextureFilename`, a `.gltf` image `uri`) are only described: `slot.Path` is the
+  file path resolved against the mesh folder, ready for `contentManager.Get<ITexture>(slot.Path)`. The mesh never loads them.
+
+Draw a static mesh in 3D mode with its embedded textures, or pass one texture per slot:
 
 ```csharp
 using var mesh = contentManager.Get<Mesh>("assets:/Models/Sword.glb");
 
 renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 1, 5), Vector3.Zero);
-renderer.DrawMesh(mesh.Resource, Matrix4x4.CreateRotationY(angle));
+renderer.DrawMesh(mesh.Resource, Matrix4x4.CreateRotationY(angle));                 // embedded textures
+renderer.DrawMesh(mesh.Resource, textures, Matrix4x4.CreateRotationY(angle));       // one ITexture per slot
 ```
 
 ### Animated meshes
@@ -90,7 +103,11 @@ Skins (`JOINTS_0`/`WEIGHTS_0`, up to `MeshSkin.MaxJoints` = 128 joints) and node
 // IIoCContainer container (injected)
 using var mesh = contentManager.Get<Mesh>("assets:/Models/Merchant.glb");
 
-var animator = container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters { Mesh = mesh.Resource });
+var animator = container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters
+{
+    Mesh = mesh.Resource,
+    UseMeshTextures = true   // the .glb embeds its textures
+});
 animator.BlendDuration = 0.25f;   // cross-fade when switching sequences
 animator.SetSequence("walk");
 
@@ -99,6 +116,27 @@ animator.Update(dt);
 
 // Draw (3D mode)
 renderer.DrawMesh(animator, Matrix4x4.CreateRotationY(angle));
+```
+
+Textures are chosen when the animator is created: `UseMeshTextures = true` uses the embedded textures,
+`Textures` passes one texture per slot (in slot order). The constructor throws `ArgumentException` when:
+
+- `UseMeshTextures` is set but the mesh needs external texture files it does not contain,
+- the mesh needs textures but neither `UseMeshTextures` nor `Textures` is set,
+- `Textures` has the wrong count or a null entry, or both options are set.
+
+A mesh without texture slots needs neither. For a `.x` character with external textures:
+
+```csharp
+using var mesh = contentManager.Get<Mesh>("assets:/Models/Tiny.x");
+var textureHandles = mesh.Resource.Textures.Slots.Select(s => contentManager.Get<ITexture>(s.Path)).ToArray();
+
+var animator = container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters
+{
+    Mesh = mesh.Resource,
+    Textures = textureHandles.Select(h => h.Resource).ToArray()
+});
+// Dispose the texture handles together with the mesh handle.
 ```
 
 The animator only computes the pose; it never draws. `GetSkinMatrices(skinIndex)` returns plain joint
@@ -112,7 +150,30 @@ Other members: `Sequences`, `CurrentSequence`, `Time`, `Duration`, `Speed` (nega
 `Loop` (false stops on the last frame and sets `IsFinished`) and `Handler` (`OnSequenceFinished`).
 The animator does not own the mesh, so keep the mesh handle alive while it is used.
 
-Not supported yet: morph targets, more than four joints per vertex (`JOINTS_1`/`WEIGHTS_1`).
+`.x` files provide the same data: frames become nodes, `SkinWeights` a skin (the four strongest influences per
+vertex are kept) and each `AnimationSet` a sequence (rotation, scale, translation and matrix keys, timed by
+`AnimTicksPerSecond`).
+
+### Sequences from `Name.animations.txt`
+
+Many exporters put all clips into one animation timeline (e.g. `Anim-1`). A sidecar file next to the mesh,
+`Name.animations.txt` for `Name.x` / `Name.glb`, slices that timeline into named sequences when the mesh is loaded:
+
+```text
+000 - 072  walk
+072 - 120  strafe left
+660 - 760  idle 1
+```
+
+- One sequence per line: inclusive start and end frame, then the name (spaces allowed). Blank lines and `#` / `//` comments are ignored.
+- Each range is cut out of the mesh's first animation: channels are sampled exactly at the range ends, the keys in between
+  are kept, and the sequence starts at time 0. The slices become `Mesh.Animations` (and the animator's `Sequences`)
+  in place of the original timeline.
+- Frames are the key time units of a `.x` file; glTF times are seconds, so there a frame is 1/30 s.
+  An optional `fps 30` line sets the frame rate explicitly.
+- Malformed lines, duplicate names or an end before the start fail the load with the file name and line number.
+
+Not supported yet: morph targets, more than four joints per glTF vertex (`JOINTS_1`/`WEIGHTS_1`).
 
 ## Custom Loaders
 

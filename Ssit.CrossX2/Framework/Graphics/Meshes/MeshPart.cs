@@ -3,12 +3,14 @@ using System.Numerics;
 namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 
 /// <summary>
-/// One drawable piece of a <see cref="Mesh"/>: geometry with its texture, placed by its transform.
+/// One drawable piece of a <see cref="Mesh"/>: geometry with the texture slot it uses, placed by its transform.
 /// Several parts can share the same <see cref="MeshObject"/> (instanced nodes).
 /// </summary>
 /// <param name="Name">Name of the source node (or mesh), may be null.</param>
 /// <param name="MeshObject">Geometry to draw.</param>
-/// <param name="Texture">Texture of the part's material; null when the material has none.</param>
+/// <param name="TextureIndex">
+/// Texture slot of the part's material in <see cref="Mesh.Textures"/>, or -1 when the part is drawn with vertex colors only.
+/// </param>
 /// <param name="Transform">Part rest transform relative to the mesh origin (applied before the world transform).</param>
 /// <param name="NodeIndex">
 /// Node of the part in <see cref="Mesh.Nodes"/>, or -1. When the mesh is animated, a rigid part follows this node's
@@ -18,8 +20,13 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// Skin in <see cref="Mesh.Skins"/> that deforms this part, or -1 for a rigid part. Skinned parts are placed
 /// by their joints only (glTF ignores the transform of a skinned mesh node).
 /// </param>
-public sealed record MeshPart(string Name, IMeshObject MeshObject, ITexture Texture, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1)
+public sealed record MeshPart(string Name, IMeshObject MeshObject, int TextureIndex, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1)
 {
+    /// <summary>
+    /// True when the part uses a texture.
+    /// </summary>
+    public bool IsTextured => TextureIndex >= 0;
+
     /// <summary>
     /// True when the part is deformed by a skin.
     /// </summary>

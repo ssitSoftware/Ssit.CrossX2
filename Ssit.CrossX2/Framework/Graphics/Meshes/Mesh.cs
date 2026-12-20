@@ -3,16 +3,17 @@ using Ssit.CrossX2.Framework.Graphics.Meshes.Animation;
 namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 
 /// <summary>
-/// Loadable 3D model resource: mesh geometry together with the textures it uses, and optionally its node
+/// Loadable 3D model resource: mesh geometry, the description of the textures it needs, and optionally its node
 /// hierarchy, skins and animations.
 /// Load it with <c>IContentManager.Get&lt;Mesh&gt;("assets:/Models/Name.glb")</c> and draw it with
 /// <see cref="MeshRenderingExtensions.DrawMesh(IRenderer, Mesh)"/>. Play its animations with an <see cref="IMeshAnimator"/>.
-/// The mesh owns its mesh objects and textures and releases them on <see cref="Dispose"/>.
+/// Textures are not part of the geometry: <see cref="Textures"/> describes them - embedded textures are loaded with the mesh,
+/// external texture files are only listed by path and have to be passed by the caller.
+/// The mesh owns its mesh objects and embedded textures and releases them on <see cref="Dispose"/>.
 /// </summary>
 public sealed class Mesh : IDisposable
 {
     private readonly IMeshObject[] _meshObjects;
-    private readonly ITexture[] _textures;
     private bool _disposed;
 
     /// <summary>
@@ -26,9 +27,10 @@ public sealed class Mesh : IDisposable
     public IReadOnlyList<IMeshObject> MeshObjects => _meshObjects;
 
     /// <summary>
-    /// Distinct textures used by <see cref="Parts"/>.
+    /// Textures the parts need (<see cref="MeshPart.TextureIndex"/> indexes its slots): embedded textures
+    /// already loaded, or paths of external texture files.
     /// </summary>
-    public IReadOnlyList<ITexture> Textures => _textures;
+    public MeshTextureDescriptor Textures { get; }
 
     /// <summary>
     /// Bounding box of all parts in model space (rest pose).
@@ -49,7 +51,13 @@ public sealed class Mesh : IDisposable
     /// <summary>
     /// Animations (sequences) that can be played with an <see cref="IMeshAnimator"/>.
     /// </summary>
-    public IReadOnlyList<MeshAnimation> Animations { get; }
+    public IReadOnlyList<MeshAnimation> Animations { get; private set; }
+
+    /// <summary>
+    /// Frame rate of the frame numbers in a <c>Name.animations.txt</c> sidecar file: the key time units of the
+    /// source file (.x ticks), 30 for formats timed in seconds (glTF).
+    /// </summary>
+    internal double AnimationFramesPerSecond { get; set; } = 30;
 
     /// <summary>
     /// True when the mesh has at least one animation.
@@ -57,18 +65,34 @@ public sealed class Mesh : IDisposable
     public bool IsAnimated => Animations.Count > 0;
 
     /// <summary>
-    /// Creates a mesh that takes ownership of the given mesh objects and textures.
+    /// Creates a mesh that takes ownership of the given mesh objects and of the texture descriptor (its embedded textures).
     /// </summary>
-    public Mesh(IReadOnlyList<MeshPart> parts, IEnumerable<IMeshObject> meshObjects, IEnumerable<ITexture> textures, MeshBounds bounds,
+    /// <exception cref="ArgumentException">A part refers to a texture slot the descriptor does not have.</exception>
+    public Mesh(IReadOnlyList<MeshPart> parts, IEnumerable<IMeshObject> meshObjects, MeshTextureDescriptor textures, MeshBounds bounds,
         IReadOnlyList<MeshNode> nodes = null, IReadOnlyList<MeshSkin> skins = null, IReadOnlyList<MeshAnimation> animations = null)
     {
         Parts = parts ?? throw new ArgumentNullException(nameof(parts));
         _meshObjects = meshObjects?.Distinct().ToArray() ?? [];
-        _textures = textures?.Where(t => t != null).Distinct().ToArray() ?? [];
+        Textures = textures ?? MeshTextureDescriptor.None;
         Bounds = bounds;
         Nodes = nodes ?? [];
         Skins = skins ?? [];
         Animations = animations ?? [];
+
+        foreach (var part in Parts)
+        {
+            if (part.TextureIndex >= Textures.Count)
+                throw new ArgumentException($"Part '{part.Name}' uses texture slot {part.TextureIndex}, the mesh has {Textures.Count}.", nameof(parts));
+        }
+    }
+
+    /// <summary>
+    /// Replaces the animations (sequences), e.g. with the ones of a <c>Name.animations.txt</c> sidecar file.
+    /// Only while loading: animators read the animations when they are created.
+    /// </summary>
+    internal void ReplaceAnimations(IReadOnlyList<MeshAnimation> animations)
+    {
+        Animations = animations ?? throw new ArgumentNullException(nameof(animations));
     }
 
     /// <summary>
@@ -95,10 +119,7 @@ public sealed class Mesh : IDisposable
             meshObject.Dispose();
         }
 
-        foreach (var texture in _textures)
-        {
-            texture.Dispose();
-        }
+        Textures.Dispose();
 
         _disposed = true;
     }

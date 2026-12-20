@@ -10,13 +10,14 @@ using Ssit.CrossX2.Framework.Input;
 namespace AnimatedMeshSample;
 
 /// <summary>
-/// Skinned, animated glTF character playing a single sequence. Space pauses the turntable.
+/// Skinned, animated character (.x with external textures and a scorpid.animations.txt sidecar that cuts its single
+/// timeline into named sequences). Up/Down switches sequences, Space pauses the turntable.
 /// </summary>
 public class AnimatedMeshSampleComponent(SampleServices services)
     : SampleComponent(services), IMeshAnimator.IHandler
 {
-    private const string MeshPath = "bundle:/Wraith_Animated.glb";
-    private const string StartSequence = "idle";
+    private const string MeshPath = "bundle:/knight.x";
+    private const string StartSequence = "idle_2";
 
     // Largest side of the mesh after fitting, in world units.
     private const float DisplaySize = 3f;
@@ -24,25 +25,42 @@ public class AnimatedMeshSampleComponent(SampleServices services)
     private float _rotation;
     private bool _rotate = true;
 
-    private ResourceHandle<Mesh>? _mesh;
-    private IMeshAnimator? _animator;
+    private ResourceHandle<Mesh> _mesh;
+    private IMeshAnimator _animator;
     private Matrix4x4 _fitTransform = Matrix4x4.Identity;
 
     protected override string Title => "Animated Mesh";
-    protected override string Help => "Space: pause turntable\nLeft/Right: rotate turntable";
+    protected override string Help => "Up/Down: previous/next sequence\nSpace: pause turntable\nLeft/Right: rotate turntable";
 
+    // Playing sequence, drawn in the top-right corner.
+    protected override string Status => _animator?.CurrentSequence ?? string.Empty;
+
+    private ResourceHandle<ITexture>[] _meshTextures = [];
+    
     protected override void OnInitialize()
     {
         _mesh = Services.ContentManager.Get<Mesh>(MeshPath);
+        
+        if (!_mesh.Resource.Textures.HasEmbeddedTextures)
+        {
+            _meshTextures = _mesh.Resource.Textures.Slots.Select( o=> Services.ContentManager.Get<ITexture>(o.Path)).ToArray();
+        }
 
-        _animator = Services.Container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters { Mesh = _mesh.Resource });
+        // The .glb embeds its textures; a mesh with external textures (.x, .gltf) gets them in Textures instead.
+        _animator = Services.Container.IoCConstruct<IMeshAnimator>(new CreateMeshAnimatorParameters
+        {
+            Mesh = _mesh.Resource,
+            UseMeshTextures = _mesh.Resource.Textures.HasEmbeddedTextures,
+            Textures = _meshTextures.Select(t=>t.Resource).ToArray()
+        });
+
         _animator!.BlendDuration = 0.25f;
         _animator.Handler = this;
 
         if (_animator.Sequences.Count > 0)
         {
             var sequence = _animator.Sequences.Contains(StartSequence) ? StartSequence : _animator.Sequences[0];
-            _animator.SetSequence(sequence);
+            SetSequence(sequence);
         }
 
         // Center the model at the origin and scale it to DisplaySize, whatever units the file uses.
@@ -60,6 +78,11 @@ public class AnimatedMeshSampleComponent(SampleServices services)
 
         if (Services.Keyboard.GetKey(Key.Space) == ButtonState.JustPressed)
             _rotate = !_rotate;
+
+        if (Services.Keyboard.GetKey(Key.Down) == ButtonState.JustPressed)
+            StepSequence(1);
+        else if (Services.Keyboard.GetKey(Key.Up) == ButtonState.JustPressed)
+            StepSequence(-1);
 
         if (Services.Keyboard.GetKey(Key.Left).IsDown)
         {
@@ -107,6 +130,32 @@ public class AnimatedMeshSampleComponent(SampleServices services)
         renderer.StateManager.RestoreState();
     }
 
+    private void StepSequence(int step)
+    {
+        var sequences = _animator!.Sequences;
+        if (sequences.Count == 0)
+            return;
+
+        var index = Math.Max(0, IndexOf(sequences, _animator.CurrentSequence));
+        SetSequence(sequences[(index + step + sequences.Count) % sequences.Count]);
+    }
+
+    private void SetSequence(string sequence)
+    {
+        _animator!.SetSequence(sequence, resetPosition: true);
+    }
+
+    private static int IndexOf(IReadOnlyList<string> list, string value)
+    {
+        for (var i = 0; i < list.Count; i++)
+        {
+            if (list[i] == value)
+                return i;
+        }
+
+        return -1;
+    }
+
     public void OnSequenceFinished(IMeshAnimator animator, string sequenceName)
     {
         // Looping sequences just start over; nothing to do here. A game would switch e.g. from "hit" back to "idle".
@@ -117,5 +166,10 @@ public class AnimatedMeshSampleComponent(SampleServices services)
         _animator = null;
         _mesh?.Dispose();
         _mesh = null;
+        foreach (var t in _meshTextures)
+        {
+            t.Dispose();
+        }
+        _meshTextures = null;
     }
 }

@@ -1,7 +1,6 @@
 using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Internal;
 using Ssit.CrossX2.Framework.Graphics.Meshes;
-using Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 using Ssit.CrossX2.Framework.Graphics.Misc;
 using Ssit.CrossX2.Framework.Graphics.Sprites;
 using Ssit.CrossX2.Framework.Graphics.Sprites.Json;
@@ -45,7 +44,8 @@ internal class ContentManager: IContentManager, IDisposable
             var (t1,t2) = TextureHelper.LoadComplexSheet(filesProvider, iocContainer, path);
             return new DualTexture(t1, t2);
         });
-        RegisterLoader<Mesh>(path => GltfMeshLoader.Load(path, filesProvider, iocContainer));
+        // .glb, .gltf and .x - the format is detected from the file content.
+        RegisterLoader<Mesh>(path => MeshFileLoader.Load(path, filesProvider, iocContainer));
     }
 
     public void RemoveCache<TResource>(string path) where TResource : class, IDisposable

@@ -16,6 +16,7 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
     private static readonly Vector2 HelpPosition = new(4, 4);
 
     private readonly TextRenderingContext _helpTextContext = new();
+    private readonly TextRenderingContext _statusTextContext = new();
     private string? _helpText;
     private IFont? _helpFont;
 
@@ -25,6 +26,11 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
     /// Sample specific help, drawn below the common help (F9, F11). One instruction per line.
     /// </summary>
     protected virtual string Help => string.Empty;
+
+    /// <summary>
+    /// Sample state drawn in the top-right corner every frame (e.g. the playing animation); nothing when empty.
+    /// </summary>
+    protected virtual string Status => string.Empty;
 
     protected readonly SampleServices Services = services;
     
@@ -95,6 +101,17 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
 
         renderer.TextRenderer.DrawText(_helpFont, _helpText, HelpPosition, color: color, outlineColor: RgbaColor.Black,
             context: _helpTextContext);
+
+        var status = Status;
+
+        if (!string.IsNullOrEmpty(status))
+        {
+            // Right-aligned to a point: the text ends at the same margin from the right edge as the help has from the left.
+            var statusPosition = new Vector2(renderer.TargetSize.Width - HelpPosition.X, HelpPosition.Y);
+
+            renderer.TextRenderer.DrawText(_helpFont, status, statusPosition, ContentAlign.Right, color: color,
+                outlineColor: RgbaColor.Black, context: _statusTextContext);
+        }
 
         renderer.StateManager.RestoreState();
         renderer.LightingManager.EnableLighting(lightingEnabled);

@@ -37,6 +37,13 @@ public interface IMeshAnimator
     Mesh Mesh { get; }
 
     /// <summary>
+    /// Textures the mesh is drawn with, one per slot of <see cref="Mesh.Textures"/> (<see cref="MeshPart.TextureIndex"/>
+    /// indexes it): the mesh's embedded textures or the ones passed in <see cref="CreateMeshAnimatorParameters.Textures"/>.
+    /// Empty for a mesh without textures.
+    /// </summary>
+    IReadOnlyList<ITexture> Textures { get; }
+
+    /// <summary>
     /// Names of the sequences the mesh has (its animations), in file order.
     /// </summary>
     IReadOnlyList<string> Sequences { get; }

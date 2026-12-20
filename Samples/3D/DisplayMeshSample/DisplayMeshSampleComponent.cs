@@ -16,7 +16,7 @@ public class DisplayMeshSampleComponent(SampleServices services): SampleComponen
     private const float DisplaySize = 3f;
 
     private float _rotation;
-    private ResourceHandle<Mesh>? _mesh;
+    private ResourceHandle<Mesh> _mesh;
     private Matrix4x4 _fitTransform = Matrix4x4.Identity;
 
     protected override string Title => "Display Mesh";

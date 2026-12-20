@@ -30,6 +30,7 @@ internal sealed class MeshAnimator : IMeshAnimator
     private bool _poseDirty = true;
 
     public Mesh Mesh { get; }
+    public IReadOnlyList<ITexture> Textures { get; }
     public IReadOnlyList<string> Sequences { get; }
     public string CurrentSequence => _current?.Name ?? string.Empty;
     public float Time => _time;
@@ -44,6 +45,7 @@ internal sealed class MeshAnimator : IMeshAnimator
     {
         ArgumentNullException.ThrowIfNull(parameters);
         Mesh = parameters.Mesh ?? throw new ArgumentException("Mesh is required.", nameof(parameters));
+        Textures = ResolveTextures(Mesh, parameters);
 
         _nodes = Mesh.Nodes.ToArray();
         var count = _nodes.Length;
@@ -75,6 +77,51 @@ internal sealed class MeshAnimator : IMeshAnimator
 
         if (!string.IsNullOrEmpty(parameters.Sequence))
             SetSequence(parameters.Sequence);
+    }
+
+    /// <summary>
+    /// Validates the texture choice of <paramref name="parameters"/> against the mesh texture descriptor and returns
+    /// the textures to draw with, one per slot.
+    /// </summary>
+    private static ITexture[] ResolveTextures(Mesh mesh, CreateMeshAnimatorParameters parameters)
+    {
+        var descriptor = mesh.Textures;
+
+        if (parameters.UseMeshTextures && parameters.Textures is not null)
+            throw new ArgumentException(
+                $"Set either {nameof(CreateMeshAnimatorParameters.UseMeshTextures)} or {nameof(CreateMeshAnimatorParameters.Textures)}, not both.",
+                nameof(parameters));
+
+        if (parameters.UseMeshTextures)
+        {
+            // Asked for the mesh's own textures, but the mesh needs textures it does not contain (external files).
+            var external = descriptor.ExternalSlots.Select(s => s.FileName ?? s.Path).ToArray();
+
+            if (external.Length > 0)
+                throw new ArgumentException(
+                    $"{nameof(CreateMeshAnimatorParameters.UseMeshTextures)} is set, but the mesh does not contain {external.Length} of its " +
+                    $"{descriptor.Count} textures (external files: {string.Join(", ", external)}). " +
+                    $"Load them and pass them in {nameof(CreateMeshAnimatorParameters.Textures)}.",
+                    nameof(parameters));
+
+            return descriptor.GetEmbeddedTextures();
+        }
+
+        if (parameters.Textures is null)
+        {
+            // The descriptor says the mesh needs textures, and none were passed.
+            if (descriptor.RequiresTextures)
+                throw new ArgumentException(
+                    $"The mesh needs {descriptor.Count} textures ({string.Join(", ", Enumerable.Range(0, descriptor.Count).Select(descriptor.DescribeSlot))}), " +
+                    $"but no textures were passed. Pass them in {nameof(CreateMeshAnimatorParameters.Textures)}" +
+                    (descriptor.HasEmbeddedTextures ? $" or set {nameof(CreateMeshAnimatorParameters.UseMeshTextures)} to use the embedded ones." : "."),
+                    nameof(parameters));
+
+            return [];
+        }
+
+        descriptor.ValidateTextures(parameters.Textures, nameof(parameters));
+        return parameters.Textures.ToArray();
     }
 
     public void SetSequence(string sequenceName, bool resetPosition = false)

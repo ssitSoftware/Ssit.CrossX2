@@ -14,9 +14,34 @@
     <ItemGroup>
       <None Remove="Resources\A03_merchant.glb" />
       <None Remove="Resources\Wraith_Animated.glb" />
-      <Content Include="Resources\Wraith_Animated.glb">
+      <None Remove="Resources\felguard-X.X" />
+      <None Remove="Resources\fguard.jpg" />
+      <None Remove="Resources\fguard2.jpg" />
+      <None Remove="Resources\scorpid.glb" />
+      <None Remove="Resources\scorp-01.jpg" />
+      <None Remove="Resources\scorp-02.jpg" />
+      <None Remove="Resources\scorp-03.jpg" />
+      <None Remove="Resources\scorp-04.jpg" />
+      <None Remove="Resources\scorp-05.jpg" />
+      <None Remove="Resources\scorpid-monster-X-animated.X" />
+      <None Remove="Resources\knight.x" />
+      <Content Include="Resources\knight.x">
         <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       </Content>
+      <None Remove="Resources\knight.animations.txt" />
+      <Content Include="Resources\knight.animations.txt">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+      <None Remove="Resources\knight_01.jpg" />
+      <Content Include="Resources\knight_01.jpg">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+      <None Remove="Resources\sword_01.jpg" />
+      <Content Include="Resources\sword_01.jpg">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </Content>
+      <None Remove="Resources\felguard.animations.txt" />
+      <None Remove="Resources\felguard.x" />
     </ItemGroup>
 
 </Project>

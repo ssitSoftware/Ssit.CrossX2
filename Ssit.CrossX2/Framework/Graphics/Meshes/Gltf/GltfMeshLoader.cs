@@ -16,7 +16,8 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 /// Supported: node hierarchy (matrix or TRS) of the default scene, triangle primitives (lists, strips, fans),
 /// POSITION, NORMAL (flat normals are generated when missing), TEXCOORD_n, COLOR_0, float and quantized
 /// (normalized or integer) attributes, base color factor (baked into vertex colors), base color texture
-/// and emissive texture (used as the glow map), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
+/// and emissive texture (used as the glow map) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
+/// (GLB buffer views, data URIs) are loaded, images referenced by file URI become external slots (path only), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
 /// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
 /// <para>
@@ -49,7 +50,9 @@ internal sealed class GltfMeshLoader
     private readonly IIoCContainer _container;
 
     private readonly Dictionary<int, ArraySegment<byte>> _buffers = new();
-    private readonly Dictionary<int, ITexture> _materialTextures = new();
+    // Material index -> texture slot index (-1 when the material has no texture).
+    private readonly Dictionary<int, int> _materialTextures = new();
+    private readonly List<MeshTextureSlot> _textureSlots = new();
     private readonly Dictionary<int, List<PrimitiveData>> _meshPrimitives = new();
 
     private readonly List<IMeshObject> _createdMeshObjects = new();
@@ -60,7 +63,7 @@ internal sealed class GltfMeshLoader
     private Vector3 _boundsMax = new(float.MinValue);
 
     /// <param name="MaxJointIndex">Largest JOINTS_0 index of a weighted joint, or -1 when the primitive has no skinning data.</param>
-    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, ITexture Texture, Vector3[] Positions, int MaxJointIndex)
+    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, int TextureIndex, Vector3[] Positions, int MaxJointIndex)
     {
         public bool IsSkinned => MaxJointIndex >= 0;
     }
@@ -88,6 +91,17 @@ internal sealed class GltfMeshLoader
         {
             data = ReadAll(stream);
         }
+
+        return Load(data, path, filesProvider, container);
+    }
+
+    /// <summary>
+    /// Loads a mesh from the content of a .glb or .gltf file already read from <paramref name="path"/>
+    /// (the path resolves external buffers and images).
+    /// </summary>
+    public static Mesh Load(byte[] data, string path, IFilesProvider filesProvider, IIoCContainer container)
+    {
+        path = path.TrimEnd('!');
 
         JObject root;
         var glbBinary = default(ArraySegment<byte>);
@@ -137,7 +151,7 @@ internal sealed class GltfMeshLoader
             var animations = ReadAnimations(nodes.Length);
 
             var bounds = _parts.Count > 0 ? new MeshBounds(_boundsMin, _boundsMax) : default;
-            return new Mesh(_parts, _createdMeshObjects, _createdTextures, bounds, nodes, _skins, animations);
+            return new Mesh(_parts, _createdMeshObjects, new MeshTextureDescriptor(_textureSlots), bounds, nodes, _skins, animations);
         }
         catch
         {
@@ -197,7 +211,7 @@ internal sealed class GltfMeshLoader
                     throw new InvalidDataException(
                         $"glTF: node {nodeIndex} uses joint {primitive.MaxJointIndex}, its skin has {_skins[partSkin].Joints.Count} joints.");
 
-                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.Texture, transform, nodeIndex, partSkin));
+                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.TextureIndex, transform, nodeIndex, partSkin));
                 ExtendBounds(primitive.Positions, transform);
             }
         }
@@ -526,9 +540,9 @@ internal sealed class GltfMeshLoader
         });
         _createdMeshObjects.Add(meshObject);
 
-        var texture = materialIndex is { } index2 ? GetMaterialTexture(index2) : null;
+        var textureIndex = materialIndex is { } index2 ? GetMaterialTexture(index2) : -1;
 
-        return new PrimitiveData(meshName, meshObject, texture, positions, maxJointIndex);
+        return new PrimitiveData(meshName, meshObject, textureIndex, positions, maxJointIndex);
     }
 
     private VertexSkin[] ReadSkin(int jointsAccessor, int weightsAccessor, out int maxJointIndex)
@@ -676,12 +690,16 @@ internal sealed class GltfMeshLoader
         return Vector4.One;
     }
 
-    private ITexture GetMaterialTexture(int materialIndex)
+    /// <summary>
+    /// Texture slot of a material, created on first use; -1 when the material has no texture.
+    /// </summary>
+    private int GetMaterialTexture(int materialIndex)
     {
         if (_materialTextures.TryGetValue(materialIndex, out var cached))
             return cached;
 
         var material = (JObject)_root["materials"][materialIndex];
+        var materialName = (string)material["name"];
 
         var baseColorTexture = (int?)material["pbrMetallicRoughness"]?["baseColorTexture"]?["index"];
 
@@ -690,41 +708,85 @@ internal sealed class GltfMeshLoader
         if (material["emissiveFactor"] is not JArray emissiveFactor || emissiveFactor.All(v => (float)v <= 0f))
             emissiveTexture = null;
 
-        ITexture texture = null;
+        var slotIndex = -1;
+        var baseColorUri = baseColorTexture is { } b ? GetExternalImageUri(b) : null;
 
-        if (baseColorTexture is not null || emissiveTexture is not null)
+        if (baseColorUri is not null)
         {
-            texture = _container.IoCConstruct<ITexture>(new LoadTextureParameters
+            // External base color file: the mesh only records it, the caller loads it. A separate glow map
+            // cannot travel with a path; name the files Name.png + Name.glow_.png to get it from the texture loader.
+            slotIndex = AddTextureSlot(MeshTextureSlot.External(materialName, ResolvePath(baseColorUri), baseColorUri));
+        }
+        else
+        {
+            // An external emissive file without an embedded base color cannot be represented: it is skipped.
+            if (emissiveTexture is { } e && GetExternalImageUri(e) is not null)
+                emissiveTexture = null;
+
+            if (baseColorTexture is not null || emissiveTexture is not null)
             {
-                DiffuseMapStream = baseColorTexture is { } diffuse ? new MemoryStream(ReadTextureImage(diffuse)) : null,
-                GlowMapStream = emissiveTexture is { } glow ? new MemoryStream(ReadTextureImage(glow)) : null,
-            });
-            _createdTextures.Add(texture);
+                var texture = _container.IoCConstruct<ITexture>(new LoadTextureParameters
+                {
+                    DiffuseMapStream = baseColorTexture is { } diffuse ? new MemoryStream(ReadEmbeddedImage(diffuse)) : null,
+                    GlowMapStream = emissiveTexture is { } glow ? new MemoryStream(ReadEmbeddedImage(glow)) : null,
+                });
+                _createdTextures.Add(texture);
+
+                slotIndex = AddTextureSlot(MeshTextureSlot.Embedded(materialName, texture));
+            }
         }
 
-        _materialTextures[materialIndex] = texture;
-        return texture;
+        _materialTextures[materialIndex] = slotIndex;
+        return slotIndex;
     }
 
-    private byte[] ReadTextureImage(int textureIndex)
+    private int AddTextureSlot(MeshTextureSlot slot)
+    {
+        _textureSlots.Add(slot);
+        return _textureSlots.Count - 1;
+    }
+
+    private JObject GetTextureImage(int textureIndex, out int imageIndex)
     {
         var texture = (JObject)_root["textures"][textureIndex];
 
         // Image formats added by extensions (e.g. EXT_texture_webp) keep their image index in the extension object.
-        var source = (int?)texture["source"]
+        imageIndex = (int?)texture["source"]
                      ?? (texture["extensions"] as JObject)?.Properties()
                          .Select(p => (int?)p.Value["source"])
                          .FirstOrDefault(s => s is not null)
                      ?? throw new InvalidDataException($"glTF: texture {textureIndex} has no image source.");
 
-        var image = (JObject)_root["images"][source];
+        return (JObject)_root["images"][imageIndex];
+    }
+
+    /// <summary>
+    /// File URI of a texture's image when it is an external file; null when the image is embedded
+    /// (buffer view or data URI).
+    /// </summary>
+    private string GetExternalImageUri(int textureIndex)
+    {
+        var image = GetTextureImage(textureIndex, out _);
+
+        if (image["bufferView"] is not null)
+            return null;
+
+        var uri = (string)image["uri"];
+        return uri is null || uri.StartsWith("data:", StringComparison.OrdinalIgnoreCase) ? null : Uri.UnescapeDataString(uri);
+    }
+
+    private byte[] ReadEmbeddedImage(int textureIndex)
+    {
+        var image = GetTextureImage(textureIndex, out var imageIndex);
 
         if ((int?)image["bufferView"] is { } bufferView)
             return GetBufferView(bufferView, out _).ToArray();
 
-        var uri = (string)image["uri"] ?? throw new InvalidDataException($"glTF: image {source} has neither bufferView nor uri.");
+        var uri = (string)image["uri"] ?? throw new InvalidDataException($"glTF: image {imageIndex} has neither bufferView nor uri.");
         return ReadUri(uri).ToArray();
     }
+
+    private string ResolvePath(string relative) => _directory.Length > 0 ? _directory + "/" + relative : relative;
 
     // ---------------------------------------------------------------- buffers and accessors
 
@@ -785,8 +847,7 @@ internal sealed class GltfMeshLoader
             return Convert.FromBase64String(uri[(comma + 1)..]);
         }
 
-        var relative = Uri.UnescapeDataString(uri);
-        var path = _directory.Length > 0 ? _directory + "/" + relative : relative;
+        var path = ResolvePath(Uri.UnescapeDataString(uri));
 
         using var stream = _filesProvider.Open(path);
         return ReadAll(stream);
