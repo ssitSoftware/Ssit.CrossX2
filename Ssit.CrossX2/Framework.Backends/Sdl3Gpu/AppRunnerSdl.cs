@@ -464,6 +464,7 @@ internal static class AppRunnerSdl
         WriteMemoryLeakReport();
 
         sdlRenderer.ReleaseBackBuffer();
+        sdlRenderer.ReleaseShadowMap();
         SDL_ReleaseWindowFromGPUDevice(device, window);
         SDL_DestroyGPUDevice(device);
         SDL_DestroyWindow(window);
@@ -566,6 +567,8 @@ internal static class AppRunnerSdl
 
             try
             {
+                // Ends a shadow pass Draw may have thrown inside of, so the clear below takes effect.
+                sdlGpuRenderer.StateManager.Reset();
                 sdlGpuRenderer.SetRenderTarget(null);
                 sdlGpuRenderer.Clear(RgbaColor.Black);
                 sdlGpuRenderer.Present();

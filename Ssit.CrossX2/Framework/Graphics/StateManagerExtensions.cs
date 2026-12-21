@@ -6,6 +6,19 @@ public static class StateManagerExtensions
 {
     private const float DefaultNearPlane = 0.1f;
     private const float DefaultFarPlane = 1000f;
+
+    /// <summary>
+    /// Turns shadows on (<see cref="ShadowMode.CastAndReceive"/>) or off (<see cref="ShadowMode.None"/>) for the 3D
+    /// geometry drawn from now on. Use <see cref="IStateManager.SetShadowMode"/> to only cast or only receive.
+    /// </summary>
+    /// <param name="stateManager">State manager to change.</param>
+    /// <param name="enable">True to cast and receive shadows, false for none.</param>
+    /// <exception cref="ArgumentNullException"><paramref name="stateManager"/> is null.</exception>
+    public static void EnableShadows(this IStateManager stateManager, bool enable = true)
+    {
+        ArgumentNullException.ThrowIfNull(stateManager);
+        stateManager.SetShadowMode(enable ? ShadowMode.CastAndReceive : ShadowMode.None);
+    }
     /// <summary>
     /// Enables 3D rendering with a perspective camera placed at <paramref name="cameraPosition"/> looking at <paramref name="cameraTarget"/>.
     /// Aspect ratio is taken from <paramref name="targetSize"/>.

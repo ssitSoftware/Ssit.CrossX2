@@ -71,6 +71,62 @@ Textures can include diffuse, glow, light, and normal maps. The render host can 
 
 In 3D mode, geometry can use `VertexPcnt` (position, color, normal, texture coordinates) or `VertexPcntt` (the same plus a tangent: xyz along +U, handedness in w). `VertexPcntt` geometry, which includes every `IMeshObject`, is drawn by the normal-mapped pipelines: the texture's normal map (`Name.norm.png`) perturbs the normal per pixel before the 3D lights are applied. Textures without a normal map get a built-in flat 1x1 map, so the result matches unbumped lighting. Use `MeshTangents.Generate` to add tangents to your own `VertexPcnt` triangle lists.
 
+## Shadows
+
+3D geometry can cast and receive shadows from the first directional `GlobalLight` (one with a non-zero direction).
+Shadows are rendered only where content asks for them: the code that draws a 3D scene runs a shadow pass for it
+through the state manager, then draws the scene again normally. UI and 2D drawing never take part.
+
+```csharp
+renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, cameraPosition, cameraTarget);
+renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.White, 1f, Vector3.Normalize(new Vector3(-1, -1, -1)))]);
+
+if (renderer.StateManager.BeginShadowPass())
+{
+    DrawScene(renderer);                     // only shadow casters are drawn, into the shadow map
+    renderer.StateManager.EndShadowPass();
+}
+
+DrawScene(renderer);                         // normal drawing; receivers are shadowed
+
+void DrawScene(IRenderer renderer)
+{
+    renderer.StateManager.SetShadowMode(ShadowMode.Receive);   // ground: receives only
+    renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Triangles, ground, 0, ground.Count, groundTexture);
+
+    renderer.StateManager.EnableShadows();                     // CastAndReceive
+    renderer.DrawMesh(animator, world);
+    renderer.StateManager.EnableShadows(false);                // None (default)
+}
+```
+
+- `BeginShadowPass` needs 3D rendering and fits the shadow map to the current camera, so call it after
+  `Set3DRendering` and after setting the lights. It returns false when there is nothing to do: no directional global
+  light, or the glow pass (shadows don't apply there). Then skip the casters and don't call `EndShadowPass`.
+- Between `BeginShadowPass` and `EndShadowPass` only 3D triangles with `ShadowMode.Cast` are drawn, as depth from the
+  light. `Clear`, 2D drawing and other geometry are ignored. `renderer.RenderStateProvider.ShadowPass` is true there,
+  so content can skip drawing anything that doesn't cast.
+- Receivers (`ShadowMode.Receive`) drawn after `EndShadowPass` are shadowed until the frame ends or the next shadow
+  pass starts. Only the light of the shadow-casting global light is blocked; ambient, point and spot lights are not.
+- The shadow mode is render state, kept by `SaveState` / `RestoreState`; the shadow pass is not. `StateManager.Reset`
+  ends a shadow pass that was left open.
+
+`ILightingManager.SetShadowSettings` configures the shadow map:
+
+- `MapSize` - texels per side (default 2048).
+- `Distance` - how far along the view the map reaches (default 30). Smaller is sharper; fit it to what the camera shows.
+- `CasterDistance` - how far beyond the covered area, towards the light, objects still cast into it.
+- `DepthBias`, `NormalBias` - raise them if lit surfaces show shadow speckles (acne), lower them if shadows detach
+  from their casters.
+- `Filter` - `ShadowFilter.Soft` (default): soft shadows with contact hardening (PCSS), sharp where the caster
+  touches the receiver and softer the farther away it is. `ShadowFilter.Pcf`: the same blur everywhere, cheaper.
+- `LightAngle` - apparent size of the light in degrees (default 4; the real sun is about 0.5). Larger gives softer
+  shadows away from the contact point. Soft filter only.
+- `FilterRadius` - blur radius in texels at the contact point (Soft) or everywhere (Pcf, 0 = hard edges).
+- `MaxFilterRadius` - largest blur radius in texels (Soft), also how far blockers are searched. Larger allows softer
+  shadows but spreads the 32 filter samples thinner, which shows as fine noise.
+- `Strength` - 1 blocks the light completely, lower values give lighter shadows.
+
 ## Post Rendering
 
 `IPostRenderer` draws after the game image has been composed to the screen area. It receives the target viewport where the game image was drawn. Use it for overlays or effects that need screen-space coordinates.

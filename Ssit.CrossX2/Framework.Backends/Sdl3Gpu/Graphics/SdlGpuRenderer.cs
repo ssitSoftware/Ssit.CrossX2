@@ -1,3 +1,4 @@
+using System.Numerics;
 using SDL;
 using Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Renderers;
 using Ssit.CrossX2.Framework.Graphics;
@@ -74,6 +75,52 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     /// Depth format used by 3D render passes. Every pipeline bound inside a 3D pass must declare it.
     /// </summary>
     public SDL_GPUTextureFormat DepthFormat { get; }
+
+    /// <summary>
+    /// Shadow map of the first directional global light (see <see cref="ShadowMode"/>).
+    /// </summary>
+    public SdlGpuShadowMap Shadows { get; }
+
+    /// <summary>
+    /// Started by <see cref="IStateManager.BeginShadowPass"/>: from now on only shadow casters are drawn, as depth from
+    /// the light into the shadow map fitted to <paramref name="viewProjection"/>; clears and everything else are ignored.
+    /// </summary>
+    /// <returns>False in the glow pass (receivers don't use shadows there) or without a shadow-casting light.</returns>
+    public bool BeginShadowPass(Matrix4x4 viewProjection)
+    {
+        if (CurrentPass == RenderPass.Glow)
+            return false;
+
+        // What was drawn or queued before the pass goes to the current target as usual.
+        EndCurrentGpuRenderPass();
+
+        return Shadows.BeginPass(_lightingManager.ShadowSettings, viewProjection, _lightingManager);
+    }
+
+    /// <summary>
+    /// Ended by <see cref="IStateManager.EndShadowPass"/>: drawing goes back to the current target, receivers sample
+    /// the shadow map.
+    /// </summary>
+    public void EndShadowPass()
+    {
+        // Already closed when the frame ended with the pass still open; its map must not become valid now.
+        if (!Shadows.InPass)
+            return;
+
+        // Without any caster drawn the map was never cleared: an empty pass clears it, so nothing is shadowed.
+        if (Shadows.ClearPending)
+            BeginNewRenderPass();
+
+        // Flushes the render queue too, which drops what was queued in the shadow pass.
+        EndCurrentGpuRenderPass();
+
+        Shadows.EndPass();
+    }
+
+    /// <summary>
+    /// Releases the shadow map resources; they are recreated by the next shadow pass.
+    /// </summary>
+    public void ReleaseShadowMap() => Shadows.Dispose();
 
     /// <summary>
     /// The shared per-frame command buffer, acquired on first use. It never holds a swapchain texture
@@ -207,6 +254,9 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         // Next frame starts with a fresh depth buffer even when the app never calls Clear.
         _depthClearPending = true;
 
+        // Casters drawn this frame decide whether the next one runs a shadow pass.
+        Shadows.OnFrameEnd();
+
         return swapchainTexture != null;
     }
 
@@ -317,6 +367,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         };
 
         DepthFormat = ChooseDepthFormat();
+        Shadows = new SdlGpuShadowMap(Device);
         
         _stateManager = new StateManager(this);
         _lightingManager =  new LightingManager(this);
@@ -350,6 +401,13 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     /// </summary>
     internal SDL_GPURenderPass* GetGpuRenderPass(bool depth)
     {
+        // The shadow pass always draws into the shadow map (depth only); only 3D casters get this far in it.
+        if (Shadows.InPass)
+        {
+            BeginNewRenderPass();
+            return _gpuRenderPass;
+        }
+
         if (_gpuRenderPass != null && _currentPassHasDepth != depth)
         {
             EndCurrentGpuRenderPass(false);
@@ -361,6 +419,10 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
 
     public void Clear(RgbaColor color)
     {
+        // The shadow map is cleared when the shadow pass starts; the content's clears are meant for its own target.
+        if (Shadows.InPass)
+            return;
+
         EndCurrentGpuRenderPass();
         _depthClearPending = true;
         BeginNewRenderPass(color);
@@ -386,6 +448,12 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     {
         if (_gpuRenderPass != null)
             return;
+
+        if (Shadows.InPass)
+        {
+            BeginShadowMapRenderPass();
+            return;
+        }
 
         var useDepth = depth ?? RenderStateProvider.Render3D;
         
@@ -428,6 +496,31 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         _currentPassHasDepth = useDepth;
 
         ApplyClipRect();
+    }
+
+    /// <summary>
+    /// Depth-only GPU render pass into the shadow map, covering all of it (clip rectangles don't apply).
+    /// </summary>
+    private void BeginShadowMapRenderPass()
+    {
+        var depthTargetInfo = Shadows.CreateDepthTargetInfo();
+
+        RenderPassCount++;
+
+        _gpuRenderPass = SDL_BeginGPURenderPass(CommandBuffer, null, 0, &depthTargetInfo);
+
+        if (_gpuRenderPass == null)
+            throw new InvalidOperationException($"SDL_BeginGPURenderPass (shadow map) failed: {SDL_GetError()}");
+
+        _currentPassHasDepth = true;
+
+        var size = Shadows.Size;
+
+        var viewport = new SDL_GPUViewport { x = 0, y = 0, w = size, h = size, min_depth = 0f, max_depth = 1f };
+        SDL_SetGPUViewport(_gpuRenderPass, &viewport);
+
+        var scissor = new SDL_Rect { x = 0, y = 0, w = size, h = size };
+        SDL_SetGPUScissor(_gpuRenderPass, &scissor);
     }
 
     private void ApplyClipRect()

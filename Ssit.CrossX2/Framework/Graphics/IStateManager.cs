@@ -61,4 +61,29 @@ public interface IStateManager
     /// </summary>
     /// <param name="viewProjectionMatrix">Matrix to use for 3D rendering as view projection transform.</param>
     void Set3DRendering(Matrix4x4 viewProjectionMatrix);
+    /// <summary>
+    /// Sets whether 3D geometry drawn from now on casts and/or receives shadows (<see cref="ShadowMode.None"/> by default).
+    /// Shadows come from the first directional global light and are configured with
+    /// <see cref="Lighting.ILightingManager.SetShadowSettings"/>. Casters are drawn into the shadow map between
+    /// <see cref="BeginShadowPass"/> and <see cref="EndShadowPass"/>; receivers drawn after that sample it.
+    /// </summary>
+    /// <param name="mode">Shadow participation of the geometry drawn with the current state.</param>
+    void SetShadowMode(ShadowMode mode);
+    /// <summary>
+    /// Starts a shadow pass for the current 3D camera: until <see cref="EndShadowPass"/>, only 3D triangles with
+    /// <see cref="ShadowMode.Cast"/> are drawn, as depth seen from the shadow-casting light, into the shadow map.
+    /// Everything else (clears, 2D drawing, non-casting geometry) is ignored. Draw the 3D scene once inside the pass and
+    /// once after it: receivers drawn after <see cref="EndShadowPass"/> are shadowed, until the frame ends or the next
+    /// shadow pass starts. Call after <see cref="Set3DRendering"/> and after setting the lights; the shadow map is
+    /// fitted to that camera.
+    /// </summary>
+    /// <returns>False when there is nothing to render shadows for (no directional global light, or the glow pass,
+    /// where shadows are not used): skip drawing the casters and don't call <see cref="EndShadowPass"/>.</returns>
+    /// <exception cref="InvalidOperationException">3D rendering is not enabled, or a shadow pass is already started.</exception>
+    bool BeginShadowPass();
+    /// <summary>
+    /// Ends the shadow pass started by <see cref="BeginShadowPass"/>; from now on receivers sample the shadow map.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">No shadow pass is started.</exception>
+    void EndShadowPass();
 }

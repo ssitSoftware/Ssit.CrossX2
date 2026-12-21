@@ -5,6 +5,8 @@ using namespace metal;
 // Keep the lighting math in sync with HLSL/Pipelines/Mesh3D.frag.hlsl.
 // Shared by all 3D mesh pipelines. The normal is bump-mapped with the normal map in texture 1: the normal-mapped
 // pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
+// Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Texture/sampler 2 reads it
+// with depth comparison for filtering (PCF), texture/sampler 3 plainly for the soft shadow blocker search (PCSS).
 
 struct VertexOut
 {
@@ -28,7 +30,114 @@ struct LightingUniforms
     float4 globalColorIntensity[4];   // rgb = color, a = intensity
     float4 globalDirection[4];        // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
     float4 lightCounts;               // x = point count, y = spot count, z = global count, w unused
+    float4x4 shadowViewProjection;    // world -> shadow-casting light clip space
+    float4 shadowParams;              // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
+    float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
+    float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
 };
+
+constant float goldenAngle = 2.39996323;
+constant int blockerSearchSamples = 16;
+constant int filterSamples = 32;
+
+// Point i of n on a Vogel (sunflower) disk of radius 1, turned by rotation: evenly spread for any n.
+static float2 vogelDisk(int i, int n, float rotation)
+{
+    float r = sqrt((float(i) + 0.5) / float(n));
+    float theta = float(i) * goldenAngle + rotation;
+    return float2(cos(theta), sin(theta)) * r;
+}
+
+// Fraction of the shadow-casting light that reaches the surface: 1 = lit, 0 = fully shadowed (at strength 1).
+// geometricNormal is the interpolated vertex normal (stable, unlike the normal-mapped one); pixel the screen position;
+// dPdx / dPdy the screen-space derivatives of worldPosition, taken outside flow control by the caller.
+static float computeShadow(float3 worldPosition, float3 geometricNormal, float2 pixel, float3 dPdx, float3 dPdy,
+                           constant LightingUniforms &lights,
+                           depth2d<float> shadowTex, sampler shadowSamp,
+                           depth2d<float> shadowDepthTex, sampler shadowDepthSamp)
+{
+    // Look up slightly off the surface along its normal, against acne at grazing angles.
+    float3 position = worldPosition + geometricNormal * lights.shadowBias.x;
+    float4 lightClip = lights.shadowViewProjection * float4(position, 1.0);
+    float3 ndc = lightClip.xyz / lightClip.w;
+
+    float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
+    float depth = ndc.z - lights.shadowBias.y;
+
+    // Receiver plane: how the surface's own light depth changes across the map. Each filter tap compares against the
+    // surface depth at its own offset, so wide filters on tilted surfaces don't shadow the surface itself.
+    // The light projection is orthographic (w = 1), so world derivatives map linearly to (uv, depth) derivatives.
+    float3 dx = (lights.shadowViewProjection * float4(dPdx, 0.0)).xyz * float3(0.5, -0.5, 1.0);
+    float3 dy = (lights.shadowViewProjection * float4(dPdy, 0.0)).xyz * float3(0.5, -0.5, 1.0);
+    float det = dx.x * dy.y - dx.y * dy.x;
+    float2 depthGradient = float2(0.0);
+
+    if (abs(det) > 1e-14)
+    {
+        depthGradient = float2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det;
+        depthGradient = clamp(depthGradient, float2(-lights.shadowBias.z), float2(lights.shadowBias.z));
+    }
+
+    // Outside the shadow map nothing is known about casters: lit.
+    if (any(uv < 0.0) || any(uv > 1.0) || depth > 1.0)
+    {
+        return 1.0;
+    }
+
+    float texelSize = lights.shadowParams.z;
+    float radius = lights.shadowFilter.y;
+
+    // Per-pixel turn of the sample pattern (interleaved gradient noise): banding becomes fine, even noise.
+    float rotation = 6.2831853 * fract(52.9829189 * fract(dot(pixel, float2(0.06711056, 0.00583715))));
+
+    if (lights.shadowFilter.x > 0.5)
+    {
+        // Soft: find the blockers between this point and the light, within the largest penumbra.
+        float searchRadius = lights.shadowFilter.z * texelSize;
+        float blockerDepth = 0.0;
+        float blockers = 0.0;
+
+        for (int i = 0; i < blockerSearchSamples; i++)
+        {
+            float2 offset = vogelDisk(i, blockerSearchSamples, rotation) * searchRadius;
+            float storedDepth = shadowDepthTex.sample(shadowDepthSamp, uv + offset, level(0));
+
+            if (storedDepth < depth + dot(offset, depthGradient))
+            {
+                blockerDepth += storedDepth;
+                blockers += 1.0;
+            }
+        }
+
+        // Nothing in the way: fully lit, no filtering needed.
+        if (blockers < 0.5)
+        {
+            return 1.0;
+        }
+
+        // The farther the receiver is behind its blockers, the wider the penumbra (light size * distance).
+        blockerDepth /= blockers;
+        radius = clamp(radius + (depth - blockerDepth) * lights.shadowFilter.w, lights.shadowFilter.y, lights.shadowFilter.z);
+    }
+
+    // Filter: each tap is a hardware bilinear depth comparison, spread over the penumbra.
+    float filterRadius = radius * texelSize;
+    float lit = 0.0;
+
+    for (int j = 0; j < filterSamples; j++)
+    {
+        float2 offset = vogelDisk(j, filterSamples, rotation) * filterRadius;
+        lit += shadowTex.sample_compare(shadowSamp, uv + offset, depth + dot(offset, depthGradient), level(0));
+    }
+
+    lit /= float(filterSamples);
+
+    // Fade out over the outer 10% of the map, so the shadowed area doesn't end in a hard line.
+    float edge = max(abs(ndc.x), abs(ndc.y));
+    lit = mix(lit, 1.0, saturate((edge - 0.9) * 10.0));
+
+    return mix(1.0, lit, lights.shadowParams.w);
+}
 
 // Tangent-space normal map (OpenGL convention, green = up in the image) -> world-space normal.
 static float3 perturbNormal(float3 worldNormal, float4 worldTangent, float3 mapSample)
@@ -52,8 +161,12 @@ static float3 perturbNormal(float3 worldNormal, float4 worldTangent, float3 mapS
 fragment float4 fragmentMain(VertexOut in [[stage_in]],
                               texture2d<float> tex [[texture(0)]],
                               texture2d<float> normalTex [[texture(1)]],
+                              depth2d<float> shadowTex [[texture(2)]],
+                              depth2d<float> shadowDepthTex [[texture(3)]],
                               sampler samp [[sampler(0)]],
                               sampler normalSamp [[sampler(1)]],
+                              sampler shadowSamp [[sampler(2)]],
+                              sampler shadowDepthSamp [[sampler(3)]],
                               constant LightingUniforms &lights [[buffer(0)]])
 {
     // Diffuse and normal map are always bound: the pipeline falls back to 1x1 white / flat textures.
@@ -61,6 +174,15 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 
     float3 normal = perturbNormal(in.worldNormal, in.worldTangent, normalTex.sample(normalSamp, in.uv).rgb);
     float3 lighting = lights.ambient.rgb;
+
+    // Derivatives for the shadow filter's receiver plane, outside flow control.
+    float3 dPdx = dfdx(in.worldPosition);
+    float3 dPdy = dfdy(in.worldPosition);
+
+    bool shadowsOn = lights.shadowParams.x > 0.5;
+    float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal), in.position.xy, dPdx, dPdy,
+                                             lights, shadowTex, shadowSamp, shadowDepthTex, shadowDepthSamp) : 1.0;
+    int shadowLight = shadowsOn ? int(lights.shadowParams.y) : -1;
 
     int pointCount = int(lights.lightCounts.x);
 
@@ -145,6 +267,11 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 
         float4 globalDirection = lights.globalDirection[i];
         float diffuse = globalDirection.w > 0.5 ? max(dot(normal, -globalDirection.xyz), 0.0) : 1.0;
+
+        if (i == shadowLight)
+        {
+            diffuse *= shadow;
+        }
 
         lighting += lights.globalColorIntensity[i].rgb * (lights.globalColorIntensity[i].a * diffuse);
     }

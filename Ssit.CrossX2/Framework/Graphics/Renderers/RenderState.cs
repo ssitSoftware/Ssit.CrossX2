@@ -12,4 +12,5 @@ internal struct RenderState()
     public RectangleF? ClipRect = null; 
     public RgbaColor TintColor = RgbaColor.White;
     public bool Render3D = false;
+    public ShadowMode ShadowMode = ShadowMode.None;
 }

@@ -143,6 +143,17 @@ internal unsafe class SdlGpuRenderQueue: IDisposable, IRenderQueueInternal
 
     public void Flush()
     {
+        if (_renderer.Shadows.InPass)
+        {
+            // The shadow pass draws only 3D shadow casters: drop the queued 2D geometry instead of drawing it.
+            // Going back to the last uploaded position also keeps it out of the next upload.
+            _commands.Clear();
+            _currentPosition = _uploadedPosition;
+            _startPosition = _currentPosition;
+            _currentTexture = null;
+            return;
+        }
+
         StoreCommand();
         RenderQueueElements();
 

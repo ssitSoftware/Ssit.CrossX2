@@ -41,4 +41,17 @@ public interface IRenderStateProvider
     /// <see cref="Transform"/> is then the world matrix and <see cref="ViewProjection"/> the camera.
     /// </summary>
     bool Render3D { get; }
+    /// <summary>
+    /// Whether 3D geometry drawn with the current state casts and/or receives shadows (see <see cref="IStateManager.SetShadowMode"/>).
+    /// </summary>
+    ShadowMode ShadowMode { get; }
+    /// <summary>
+    /// True when 3D geometry drawn with the current state casts or receives shadows.
+    /// </summary>
+    bool ShadowsEnabled => ShadowMode != ShadowMode.None;
+    /// <summary>
+    /// True between <see cref="IStateManager.BeginShadowPass"/> and <see cref="IStateManager.EndShadowPass"/>: only shadow
+    /// casters are drawn now, so content can skip drawing anything else.
+    /// </summary>
+    bool ShadowPass { get; }
 }

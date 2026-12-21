@@ -25,6 +25,10 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
     {
         var renderPass = BindPipeline(type, components, texture, false, out _);
 
+        // Skipped in this pass (shadow pass: not a shadow caster).
+        if (renderPass == null)
+            return;
+
         int strideBytes = GpuVertexLayout.GetStrideBytes(components);
 
         var vertexBufferBinding = new SDL_GPUBufferBinding
@@ -44,6 +48,9 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         FlushRenderQueue();
 
         var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcntt.Components, texture, false, out _);
+
+        if (renderPass == null)
+            return;
 
         var vertexBufferBinding = new SDL_GPUBufferBinding
         {
@@ -72,6 +79,9 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         FlushRenderQueue();
 
         var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcntt.Components, texture, true, out var pipeline);
+
+        if (renderPass == null)
+            return;
 
         // Joint palette goes to vertex uniform slot 1 (slot 0 holds the transforms pushed by Bind).
         ((SdlGpuSkinnedMesh3DPipeline)pipeline).PushJointMatrices(renderer.CommandBuffer, jointMatrices);
@@ -118,6 +128,8 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
 
     /// <summary>
     /// Validates the draw, binds the pipeline with its textures and uniforms and returns the render pass to draw in.
+    /// Returns null (and no pipeline) when the draw is skipped in the current pass: in the shadow pass everything but
+    /// 3D shadow casters is.
     /// </summary>
     private SDL_GPURenderPass* BindPipeline(PrimitiveType type, VertexComponents components, ITexture texture, bool skinned, out ISdlGpuPipeline pipeline)
     {
@@ -153,16 +165,29 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
         // VertexPcntt (with tangents) selects the normal-mapped 3D pipelines.
         var normalMapped = render3D && components == VertexPcntt.Components;
 
+        var stateProvider = renderer.RenderStateProvider;
+        var viewProjection = stateProvider.ViewProjection;
+
+        if (renderer.Shadows.InPass)
+        {
+            // Only shadow casters are drawn, from the light: its view projection replaces the camera's.
+            if (!render3D || type != PrimitiveType.Triangles || (stateProvider.ShadowMode & ShadowMode.Cast) == 0)
+            {
+                pipeline = null;
+                return null;
+            }
+
+            viewProjection = renderer.Shadows.LightViewProjection;
+        }
+
         pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type, skinned, normalMapped);
         
         var commandBuffer = renderer.CommandBuffer;
         // 3D passes carry the depth buffer, 2D passes don't; switching mode restarts the pass.
         var renderPass = renderer.GetGpuRenderPass(render3D);
 
-        var stateProvider = renderer.RenderStateProvider;
-
         // 3D: Transform is the world matrix, so pipelines get World * View * Projection.
-        var transform = render3D ? stateProvider.Transform * stateProvider.ViewProjection : stateProvider.Transform;
+        var transform = render3D ? stateProvider.Transform * viewProjection : stateProvider.Transform;
         
         pipeline.Bind(commandBuffer, renderPass, _sdlGpuTextures, transform);
 

@@ -20,6 +20,12 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// that leaves the vertex normal unchanged. All variants share the Mesh3D fragment shader.
 /// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
+/// <para>
+/// Shadows: inside a shadow pass (<see cref="IStateManager.BeginShadowPass"/>) a depth-only variant (same vertex shader,
+/// ShadowDepth fragment shader, no color target) draws casters into the shadow map, with the light's view projection in
+/// the transform; it is created on first use. Otherwise the shadow map is bound to sampler 2 and geometry with
+/// <see cref="ShadowMode.Receive"/> gets the shadow uniforms, which darken the shadow-casting global light.
+/// </para>
 /// </summary>
 internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 {
@@ -28,6 +34,12 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     private readonly SDL_GPUGraphicsPipeline*[] _pipelines = new SDL_GPUGraphicsPipeline*[SdlGpuBlendStateFactory.AllModes.Length];
 
     private readonly bool _normalMapped;
+    private readonly bool _skinned;
+    private readonly SDL_GPUPrimitiveType _primitiveType;
+    private readonly string _vertexShaderName;
+
+    // Depth-only variant for the shadow pass, created when the first shadow caster is drawn with this pipeline.
+    private SDL_GPUGraphicsPipeline* _shadowPipeline;
 
     private readonly SDL_GPUTexture* _whiteTexture;
     private readonly SDL_GPUTexture* _flatNormalTexture;
@@ -54,6 +66,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         _gpuRenderer = gpuRenderer;
         _device = gpuRenderer.Device;
         _normalMapped = normalMapped;
+        _skinned = skinned;
+        _primitiveType = primitiveType;
 
         var vertexShaderName = (skinned, normalMapped) switch
         {
@@ -62,11 +76,13 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             (false, true) => "Pipelines.Mesh3DTangent.vert",
             (true, true) => "Pipelines.SkinnedMesh3DTangent.vert",
         };
+        _vertexShaderName = vertexShaderName;
 
         SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, vertexShaderName, "vertexMain",
             SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: skinned ? 2 : 1);
-        // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map.
-        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 2, numUniformBuffers: 1);
+        // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map, samplers 2 and 3 = shadow map
+        // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search).
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 4, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
@@ -156,6 +172,13 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
     public void Bind(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUTexture*[] textures, Matrix4x4 transform)
     {
+        if (_gpuRenderer.Shadows.InPass)
+        {
+            // Shadow caster: transform is World * light ViewProjection, only depth is written.
+            BindShadowCaster(commandBuffer, renderPass, transform);
+            return;
+        }
+
         SDL_BindGPUGraphicsPipeline(renderPass, _pipelines[(int)_gpuRenderer.RenderStateProvider.BlendMode]);
 
         var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
@@ -201,14 +224,139 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
         var sampler = _gpuRenderer.RenderStateProvider.TextureFilter == TextureFilter.Point ? _pointSampler : _linearSampler;
 
-        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+        var shadows = _gpuRenderer.Shadows;
+
+        var shadowTexture = shadows.GetReceiverTexture();
+
+        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[4];
         samplerBindings[0] = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
         samplerBindings[1] = new SDL_GPUTextureSamplerBinding { texture = normalMap != null ? normalMap : _flatNormalTexture, sampler = sampler };
-        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 2);
+        // Always bound (a 1x1 stand-in without a valid shadow map); the shader samples it only when shadows are on.
+        samplerBindings[2] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.CompareSampler };
+        samplerBindings[3] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.DepthSampler };
+        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 4);
 
         // Glow is emissive: it must not be darkened by the scene lighting.
         var lightingUniforms = CreateLightingUniforms(useLighting: !glowPass);
+
+        // Shadows darken the scene lighting, so only receivers in a lit, non-glow pass get them.
+        var lightingManager = (LightingManager)_gpuRenderer.LightingManager;
+        if (!glowPass && lightingManager.LightingEnabled && (_gpuRenderer.RenderStateProvider.ShadowMode & ShadowMode.Receive) != 0)
+        {
+            shadows.TryGetReceiverUniforms(lightingManager, out lightingUniforms.ShadowViewProjection,
+                out lightingUniforms.ShadowParams, out lightingUniforms.ShadowBias, out lightingUniforms.ShadowFilter);
+        }
+
         SDL_PushGPUFragmentUniformData(commandBuffer, 0, (IntPtr)(&lightingUniforms), (uint)sizeof(LightingUniforms));
+    }
+
+    /// <summary>
+    /// Binds the depth-only shadow variant and the vertex transforms for a shadow caster. Its fragment stage has no
+    /// samplers or uniforms; skinned pipelines still get their joints pushed by the caller.
+    /// </summary>
+    private void BindShadowCaster(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, Matrix4x4 transform)
+    {
+        SDL_BindGPUGraphicsPipeline(renderPass, GetShadowPipeline());
+
+        // Only the clip-space position matters for depth; the rest just has to be a valid full struct.
+        var vertexUniforms = new VertexUniforms
+        {
+            WorldViewProjection = transform,
+            World = _gpuRenderer.RenderStateProvider.Transform,
+            NormalMatrix = Matrix4x4.Identity,
+            GlobalColor = Vector4.One,
+            TangentParams = new Vector4(1f, 0f, 0f, 0f),
+        };
+        SDL_PushGPUVertexUniformData(commandBuffer, 0, (IntPtr)(&vertexUniforms), (uint)sizeof(VertexUniforms));
+    }
+
+    private SDL_GPUGraphicsPipeline* GetShadowPipeline()
+    {
+        if (_shadowPipeline != null)
+            return _shadowPipeline;
+
+        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, _vertexShaderName, "vertexMain",
+            SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: _skinned ? 2 : 1);
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, "Pipelines.ShadowDepth.frag", "fragmentMain",
+            SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT);
+
+        try
+        {
+            if (vertexShader == null || fragmentShader == null)
+                throw new InvalidOperationException($"Shadow shader creation failed: {SDL_GetError()}");
+
+            var vertexComponents = _normalMapped ? VertexPcntt.Components : VertexPcnt.Components;
+
+            SDL_GPUVertexBufferDescription[] bufferDescriptionsManaged = _skinned
+                ? [GpuVertexLayout.CreateVertexBufferDescription(vertexComponents), GpuVertexLayout.CreateSkinVertexBufferDescription(slot: 1)]
+                : [GpuVertexLayout.CreateVertexBufferDescription(vertexComponents)];
+
+            var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(vertexComponents);
+
+            if (_skinned)
+            {
+                vertexAttributesManaged = [..vertexAttributesManaged, ..GpuVertexLayout.CreateSkinVertexAttributes((uint)vertexAttributesManaged.Length, bufferSlot: 1)];
+            }
+
+            fixed (SDL_GPUVertexBufferDescription* bufferDescriptions = bufferDescriptionsManaged)
+            fixed (SDL_GPUVertexAttribute* vertexAttributes = vertexAttributesManaged)
+            {
+                var pipelineCreateInfo = new SDL_GPUGraphicsPipelineCreateInfo
+                {
+                    vertex_shader = vertexShader,
+                    fragment_shader = fragmentShader,
+                    primitive_type = _primitiveType,
+                    vertex_input_state = new SDL_GPUVertexInputState
+                    {
+                        vertex_buffer_descriptions = bufferDescriptions,
+                        num_vertex_buffers = (uint)bufferDescriptionsManaged.Length,
+                        vertex_attributes = vertexAttributes,
+                        num_vertex_attributes = (uint)vertexAttributesManaged.Length,
+                    },
+                    rasterizer_state = new SDL_GPURasterizerState
+                    {
+                        fill_mode = SDL_GPUFillMode.SDL_GPU_FILLMODE_FILL,
+                        // Both faces cast: single-sided geometry (ground planes, open meshes) must block light from behind too.
+                        cull_mode = SDL_GPUCullMode.SDL_GPU_CULLMODE_NONE,
+                        front_face = SDL_GPUFrontFace.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
+                        // Slope-scaled offset on top of the shader's constant and normal biases: surfaces steep to the
+                        // light need more bias against acne than ones facing it.
+                        enable_depth_bias = true,
+                        depth_bias_constant_factor = 1f,
+                        depth_bias_slope_factor = 1.5f,
+                    },
+                    depth_stencil_state = new SDL_GPUDepthStencilState
+                    {
+                        compare_op = SDL_GPUCompareOp.SDL_GPU_COMPAREOP_LESS,
+                        enable_depth_test = true,
+                        enable_depth_write = true,
+                        enable_stencil_test = false,
+                    },
+                    target_info = new SDL_GPUGraphicsPipelineTargetInfo
+                    {
+                        color_target_descriptions = null,
+                        num_color_targets = 0,
+                        depth_stencil_format = _gpuRenderer.Shadows.Format,
+                        has_depth_stencil_target = true,
+                    },
+                };
+
+                _shadowPipeline = SDL_CreateGPUGraphicsPipeline(_device, &pipelineCreateInfo);
+            }
+
+            if (_shadowPipeline == null)
+                throw new InvalidOperationException($"SDL_CreateGPUGraphicsPipeline (shadow) failed: {SDL_GetError()}");
+
+            return _shadowPipeline;
+        }
+        finally
+        {
+            if (vertexShader != null)
+                SDL_ReleaseGPUShader(_device, vertexShader);
+
+            if (fragmentShader != null)
+                SDL_ReleaseGPUShader(_device, fragmentShader);
+        }
     }
 
     private LightingUniforms CreateLightingUniforms(bool useLighting)
@@ -306,6 +454,12 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             if (pipeline != null)
                 SDL_ReleaseGPUGraphicsPipeline(_device, pipeline);
         }
+
+        if (_shadowPipeline != null)
+        {
+            SDL_ReleaseGPUGraphicsPipeline(_device, _shadowPipeline);
+            _shadowPipeline = null;
+        }
     }
 
     // Must match VertexUniforms in the Mesh3D / SkinnedMesh3D / Mesh3DTangent / SkinnedMesh3DTangent vertex shaders.
@@ -334,6 +488,10 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         public GlobalLightArray GlobalColorIntensity; // rgb = color, a = intensity
         public GlobalLightArray GlobalDirection;   // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
         public Vector4 LightCounts;                // x = point count, y = spot count, z = global count, w unused
+        public Matrix4x4 ShadowViewProjection;     // world -> shadow-casting light clip space (row vectors, like the vertex transforms)
+        public Vector4 ShadowParams;               // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
+        public Vector4 ShadowBias;                 // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
+        public Vector4 ShadowFilter;               // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
     }
 
     // Point and spot arrays share this type; both limits are 8, as hardcoded in the shaders.

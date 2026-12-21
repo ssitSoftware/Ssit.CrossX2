@@ -13,6 +13,9 @@ internal class RenderStateProvider : IRenderStateProvider
     public RectangleF? ClipRect => _state.ClipRect;
     public RgbaColor TintColor => _state.TintColor;
     public bool Render3D => _state.Render3D;
+    public ShadowMode ShadowMode => _state.ShadowMode;
+    // Not part of RenderState: a pass isn't saved / restored with the state stack.
+    public bool ShadowPass { get; set; }
     
     public float Scale { get; private set; }
 

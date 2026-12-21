@@ -18,4 +18,14 @@ public interface ILightingManager
     void SetSpotLights(IReadOnlyList<SpotLight2D> lights);
     void SetSpotLights(IReadOnlyList<SpotLight3D> lights);
     void SetGlobalLights(IReadOnlyList<GlobalLight> lights);
+    /// <summary>
+    /// Current shadow map configuration.
+    /// </summary>
+    ShadowSettings ShadowSettings { get; }
+    /// <summary>
+    /// Configures shadow mapping (map size, covered distance, biases, softness, strength).
+    /// Which geometry casts and receives shadows is set with <see cref="IStateManager.SetShadowMode"/>.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>
+    void SetShadowSettings(ShadowSettings settings);
 }

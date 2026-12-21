@@ -15,6 +15,8 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
     
     public int GlobalLightsCount { get; private set; }
 
+    public ShadowSettings ShadowSettings { get; private set; } = new();
+
     public PointLight[] PointLights { get; } = new PointLight[ILightingManager.MaxPointLights];
     public SpotLight2D[] SpotLights2D { get; } = new SpotLight2D[ILightingManager.MaxSpotLights];
     public SpotLight3D[] SpotLights3D { get; } = new SpotLight3D[ILightingManager.MaxSpotLights];
@@ -197,6 +199,17 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
         {
             GlobalLights[idx] = lights[idx];
         }
+    }
+
+    public void SetShadowSettings(ShadowSettings settings)
+    {
+        settings.Validate();
+
+        if (ShadowSettings == settings)
+            return;
+
+        handler.Flush();
+        ShadowSettings = settings;
     }
 
     private static bool SameAs<T>(T[] current, IReadOnlyList<T> next) where T : struct, IEquatable<T>

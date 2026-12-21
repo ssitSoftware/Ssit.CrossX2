@@ -7,6 +7,15 @@ public class StateManager : IStateManager
     public interface IUpdateHwModeHandler
     {
         void Flush();
+        /// <summary>
+        /// Starts drawing shadow casters for the camera <paramref name="viewProjection"/> into the shadow map.
+        /// </summary>
+        /// <returns>False when no shadow pass is possible now (no shadow-casting light, glow pass).</returns>
+        bool BeginShadowPass(Matrix4x4 viewProjection);
+        /// <summary>
+        /// Ends the shadow pass; receivers drawn after it sample the shadow map.
+        /// </summary>
+        void EndShadowPass();
     }
 
     public IRenderStateProvider StateProvider => _stateProvider;
@@ -26,10 +35,12 @@ public class StateManager : IStateManager
         var tintColor = _state.TintColor;
         var render3D = _state.Render3D;
         var viewProjection = _state.ViewProjection;
+        var shadowMode = _state.ShadowMode;
         
         _state = _savedStates.Pop();
         
-        if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection)
+        if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection
+            || _state.ShadowMode != shadowMode)
         {
             OnStateUpdated();
         }
@@ -37,6 +48,12 @@ public class StateManager : IStateManager
 
     public void Reset()
     {
+        // A shadow pass left open (e.g. Draw threw inside it) must not swallow the drawing that follows.
+        if (_stateProvider.ShadowPass)
+        {
+            EndShadowPass();
+        }
+
         _savedStates.Clear();
         _state = new();
         OnStateUpdated();
@@ -94,6 +111,40 @@ public class StateManager : IStateManager
         _state.ViewProjection = viewProjectionMatrix;
 
         OnStateUpdated();
+    }
+
+    public void SetShadowMode(ShadowMode mode)
+    {
+        if (_state.ShadowMode == mode) return;
+
+        _state.ShadowMode = mode;
+        OnStateUpdated();
+    }
+
+    public bool BeginShadowPass()
+    {
+        if (_stateProvider.ShadowPass)
+            throw new InvalidOperationException("A shadow pass is already started - call EndShadowPass first.");
+
+        if (!_state.Render3D)
+            throw new InvalidOperationException("Shadow pass needs 3D rendering - call Set3DRendering first.");
+
+        // Draws queued before the pass are drawn normally (the handler flushes before switching to the shadow map).
+        if (_handler == null || !_handler.BeginShadowPass(_state.ViewProjection))
+            return false;
+
+        _stateProvider.ShadowPass = true;
+        return true;
+    }
+
+    public void EndShadowPass()
+    {
+        if (!_stateProvider.ShadowPass)
+            throw new InvalidOperationException("No shadow pass is started - call BeginShadowPass first.");
+
+        // Still flagged while the handler ends it, so what was queued inside the pass is dropped, not drawn.
+        _handler?.EndShadowPass();
+        _stateProvider.ShadowPass = false;
     }
     
     public void SetClipRect(RectangleF? clipRect, bool intersectExisting = true)
