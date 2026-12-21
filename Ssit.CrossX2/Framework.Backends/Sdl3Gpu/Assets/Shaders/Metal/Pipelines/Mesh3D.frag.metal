@@ -5,6 +5,8 @@ using namespace metal;
 // Keep the lighting math in sync with HLSL/Pipelines/Mesh3D.frag.hlsl.
 // Shared by all 3D mesh pipelines. The normal is bump-mapped with the normal map in texture 1: the normal-mapped
 // pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
+// Specular: Blinn-Phong highlights from the specular map in texture 4 (RGB = specular color, A = glossiness); textures
+// without one get a 1x1 black map, so no highlights.
 // Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Texture/sampler 2 reads it
 // with depth comparison for filtering (PCF), texture/sampler 3 plainly for the soft shadow blocker search (PCSS).
 
@@ -34,6 +36,7 @@ struct LightingUniforms
     float4 shadowParams;              // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
     float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
     float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
+    float4 cameraPosition;            // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic camera)
 };
 
 constant float goldenAngle = 2.39996323;
@@ -158,31 +161,26 @@ static float3 perturbNormal(float3 worldNormal, float4 worldTangent, float3 mapS
     return lengthSq > 1e-12 ? p * rsqrt(lengthSq) : n;
 }
 
-fragment float4 fragmentMain(VertexOut in [[stage_in]],
-                              texture2d<float> tex [[texture(0)]],
-                              texture2d<float> normalTex [[texture(1)]],
-                              depth2d<float> shadowTex [[texture(2)]],
-                              depth2d<float> shadowDepthTex [[texture(3)]],
-                              sampler samp [[sampler(0)]],
-                              sampler normalSamp [[sampler(1)]],
-                              sampler shadowSamp [[sampler(2)]],
-                              sampler shadowDepthSamp [[sampler(3)]],
-                              constant LightingUniforms &lights [[buffer(0)]])
+// Blinn-Phong highlight of one light. Normalized: tighter highlights are brighter, so glossy surfaces don't look dim.
+// toLight and toCamera are unit vectors; nDotL is the clamped diffuse term (no highlight on surfaces facing away).
+static float specularTerm(float3 normal, float3 toLight, float3 toCamera, float shininess, float nDotL)
 {
-    // Diffuse and normal map are always bound: the pipeline falls back to 1x1 white / flat textures.
-    float4 texColor = tex.sample(samp, in.uv) * in.color;
+    float3 halfVector = toLight + toCamera;
+    halfVector *= rsqrt(max(dot(halfVector, halfVector), 1e-8));
 
-    float3 normal = perturbNormal(in.worldNormal, in.worldTangent, normalTex.sample(normalSamp, in.uv).rgb);
-    float3 lighting = lights.ambient.rgb;
+    // Kept above 0: Metal's pow is undefined there.
+    float nDotH = max(dot(normal, halfVector), 1e-4);
+    return (shininess + 2.0) * 0.125 * pow(nDotH, shininess) * nDotL;
+}
 
-    // Derivatives for the shadow filter's receiver plane, outside flow control.
-    float3 dPdx = dfdx(in.worldPosition);
-    float3 dPdy = dfdy(in.worldPosition);
-
-    bool shadowsOn = lights.shadowParams.x > 0.5;
-    float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal), in.position.xy, dPdx, dPdy,
-                                             lights, shadowTex, shadowSamp, shadowDepthTex, shadowDepthSamp) : 1.0;
-    int shadowLight = shadowsOn ? int(lights.shadowParams.y) : -1;
+// Light reaching the surface: diffuseLight (includes ambient) is multiplied by the surface color, specularLight by the
+// specular map color. shadow scales the light at index shadowLight (-1 = none).
+static void computeLighting(float3 worldPosition, float3 normal, float3 toCamera, float shininess,
+                            float shadow, int shadowLight, constant LightingUniforms &lights,
+                            thread float3 &diffuseLight, thread float3 &specularLight)
+{
+    diffuseLight = lights.ambient.rgb;
+    specularLight = float3(0.0);
 
     int pointCount = int(lights.lightCounts.x);
 
@@ -193,7 +191,7 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
             break;
         }
 
-        float3 toLight = lights.pointPositionInvRadius[i].xyz - in.worldPosition;
+        float3 toLight = lights.pointPositionInvRadius[i].xyz - worldPosition;
         float invRadius = lights.pointPositionInvRadius[i].w;
         float distSq = dot(toLight, toLight);
 
@@ -204,13 +202,15 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
         }
 
         float invDist = rsqrt(max(distSq, 1e-8));
-        float diffuse = max(dot(normal, toLight * invDist), 0.0);
+        toLight *= invDist;
+        float nDotL = max(dot(normal, toLight), 0.0);
 
         // (1 - dist / radius)^2 falloff, same curve as the 2D lights.
-        float attenuation = saturate(1.0 - distSq * invDist * invRadius);
-        attenuation *= attenuation * diffuse;
+        float falloff = saturate(1.0 - distSq * invDist * invRadius);
+        float3 radiance = lights.pointColorIntensity[i].rgb * (lights.pointColorIntensity[i].a * falloff * falloff);
 
-        lighting += lights.pointColorIntensity[i].rgb * (lights.pointColorIntensity[i].a * attenuation);
+        diffuseLight += radiance * nDotL;
+        specularLight += radiance * specularTerm(normal, toLight, toCamera, shininess, nDotL);
     }
 
     int spotCount = int(lights.lightCounts.y);
@@ -222,7 +222,7 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
             break;
         }
 
-        float3 toFragment = in.worldPosition - lights.spotPositionInvRadius[i].xyz;
+        float3 toFragment = worldPosition - lights.spotPositionInvRadius[i].xyz;
         float invRadius = lights.spotPositionInvRadius[i].w;
         float distSq = dot(toFragment, toFragment);
 
@@ -246,18 +246,19 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 
         spotFactor = spotFactor * spotFactor * (3.0 - 2.0 * spotFactor); // smoothstep(cosOuter, cosInner, cosAngle)
 
-        float diffuse = max(dot(normal, -direction), 0.0);
+        float nDotL = max(dot(normal, -direction), 0.0);
 
-        float attenuation = saturate(1.0 - distSq * invDist * invRadius);
-        attenuation *= attenuation * spotFactor * diffuse;
+        float falloff = saturate(1.0 - distSq * invDist * invRadius);
+        float3 radiance = lights.spotColorIntensity[i].rgb * (lights.spotColorIntensity[i].a * falloff * falloff * spotFactor);
 
-        lighting += lights.spotColorIntensity[i].rgb * (lights.spotColorIntensity[i].a * attenuation);
+        diffuseLight += radiance * nDotL;
+        specularLight += radiance * specularTerm(normal, -direction, toCamera, shininess, nDotL);
     }
 
     int globalCount = int(lights.lightCounts.z);
 
-    // Global lights have no position. With a direction (w = 1) they act like a sun: diffuse on surfaces facing
-    // against the travel direction. Without one (w = 0) they add uniformly, like ambient.
+    // Global lights have no position. With a direction (w = 1) they act like a sun: diffuse and highlights on surfaces
+    // facing against the travel direction. Without one (w = 0) they add uniformly, like ambient, with no highlight.
     for (int i = 0; i < 4; i++)
     {
         if (i >= globalCount)
@@ -266,15 +267,68 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
         }
 
         float4 globalDirection = lights.globalDirection[i];
-        float diffuse = globalDirection.w > 0.5 ? max(dot(normal, -globalDirection.xyz), 0.0) : 1.0;
+        float3 radiance = lights.globalColorIntensity[i].rgb * lights.globalColorIntensity[i].a;
 
         if (i == shadowLight)
         {
-            diffuse *= shadow;
+            radiance *= shadow;
         }
 
-        lighting += lights.globalColorIntensity[i].rgb * (lights.globalColorIntensity[i].a * diffuse);
-    }
+        if (globalDirection.w > 0.5)
+        {
+            float nDotL = max(dot(normal, -globalDirection.xyz), 0.0);
 
-    return float4(texColor.rgb * lighting, texColor.a);
+            diffuseLight += radiance * nDotL;
+            specularLight += radiance * specularTerm(normal, -globalDirection.xyz, toCamera, shininess, nDotL);
+        }
+        else
+        {
+            diffuseLight += radiance;
+        }
+    }
+}
+
+fragment float4 fragmentMain(VertexOut in [[stage_in]],
+                              texture2d<float> tex [[texture(0)]],
+                              texture2d<float> normalTex [[texture(1)]],
+                              depth2d<float> shadowTex [[texture(2)]],
+                              depth2d<float> shadowDepthTex [[texture(3)]],
+                              texture2d<float> specularTex [[texture(4)]],
+                              sampler samp [[sampler(0)]],
+                              sampler normalSamp [[sampler(1)]],
+                              sampler shadowSamp [[sampler(2)]],
+                              sampler shadowDepthSamp [[sampler(3)]],
+                              sampler specularSamp [[sampler(4)]],
+                              constant LightingUniforms &lights [[buffer(0)]])
+{
+    // Diffuse, normal and specular maps are always bound: the pipeline falls back to 1x1 white / flat / black textures.
+    float4 texColor = tex.sample(samp, in.uv) * in.color;
+    float4 specularSample = specularTex.sample(specularSamp, in.uv);
+
+    float3 normal = perturbNormal(in.worldNormal, in.worldTangent, normalTex.sample(normalSamp, in.uv).rgb);
+
+    // Derivatives for the shadow filter's receiver plane, outside flow control.
+    float3 dPdx = dfdx(in.worldPosition);
+    float3 dPdy = dfdy(in.worldPosition);
+
+    bool shadowsOn = lights.shadowParams.x > 0.5;
+    float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal), in.position.xy, dPdx, dPdy,
+                                             lights, shadowTex, shadowSamp, shadowDepthTex, shadowDepthSamp) : 1.0;
+    int shadowLight = shadowsOn ? int(lights.shadowParams.y) : -1;
+
+    float3 toCamera = lights.cameraPosition.w > 0.5
+        ? normalize(lights.cameraPosition.xyz - in.worldPosition)
+        : lights.cameraPosition.xyz;
+
+    // Glossiness (alpha) 0..1 -> Blinn-Phong exponent 2..128: broad sheen to tight highlight.
+    float shininess = exp2(1.0 + 6.0 * specularSample.a);
+
+    float3 diffuseLight;
+    float3 specularLight;
+    computeLighting(in.worldPosition, normal, toCamera, shininess, shadow, shadowLight, lights, diffuseLight, specularLight);
+
+    // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.
+    float3 color = texColor.rgb * diffuseLight + specularSample.rgb * specularLight * texColor.a;
+
+    return float4(color, texColor.a);
 }

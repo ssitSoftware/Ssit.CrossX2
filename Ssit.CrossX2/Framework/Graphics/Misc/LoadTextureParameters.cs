@@ -10,6 +10,11 @@ public class LoadTextureParameters
     /// Loaded as linear data, without alpha premultiplication.
     /// </summary>
     public Stream NormalMapStream { get; init; }
+    /// <summary>
+    /// Specular map: RGB = specular color / intensity, alpha = glossiness (see <see cref="TextureMaps.Specular"/>).
+    /// Loaded without alpha premultiplication, alpha is data here.
+    /// </summary>
+    public Stream SpecularMapStream { get; init; }
     public bool GlowFromDiffuse { get; init; }
     public bool GlowFromLightMap { get; init; }
 }

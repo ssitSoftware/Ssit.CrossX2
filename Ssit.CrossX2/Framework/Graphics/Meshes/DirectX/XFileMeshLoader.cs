@@ -11,7 +11,7 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.DirectX;
 /// <para>
 /// Supported: frame hierarchy (FrameTransformMatrix), meshes with polygon faces (triangulated), MeshNormals
 /// (smooth normals are computed when missing), tangents for normal mapping (always calculated, see <see cref="MeshTangents"/>;
-/// a normal map comes from a <c>Name.norm.png</c> next to the texture file), MeshTextureCoords, MeshVertexColors, MeshMaterialList with inline or
+/// a normal map comes from a <c>Name.norm.png</c>, a specular map from a <c>Name.spec.png</c> next to the texture file), MeshTextureCoords, MeshVertexColors, MeshMaterialList with inline or
 /// referenced materials (face color baked into vertex colors, TextureFilename as an external texture slot),
 /// SkinWeights (up to 4 influences per vertex, the strongest are kept) and AnimationSets with rotation, scale,
 /// translation and matrix keys (timed by AnimTicksPerSecond; when it is missing the rate is inferred from the keys:

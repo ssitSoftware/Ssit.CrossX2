@@ -737,7 +737,7 @@ internal sealed class GltfMeshLoader
         if (baseColorUri is not null)
         {
             // External base color file: the mesh only records it, the caller loads it. A separate glow map
-            // cannot travel with a path; name the files Name.png + Name.glow_.png (+ Name.norm.png for the normal map)
+            // cannot travel with a path; name the files Name.png + Name.glow_.png (+ Name.norm.png for the normal map, Name.spec.png for the specular map)
             // to get them from the texture loader.
             slotIndex = AddTextureSlot(MeshTextureSlot.External(materialName, ResolvePath(baseColorUri), baseColorUri));
         }

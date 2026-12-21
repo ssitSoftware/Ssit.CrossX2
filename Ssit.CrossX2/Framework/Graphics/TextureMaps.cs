@@ -22,4 +22,10 @@ public enum TextureMaps
     /// Tangent-space normal map used for bump mapping by the 3D mesh pipelines (loaded from <c>Name.norm.png</c>).
     /// </summary>
     Normal = 16,
+    /// <summary>
+    /// Specular map used for highlights by the 3D mesh pipelines (loaded from <c>Name.spec.png</c>): RGB is the specular
+    /// color and intensity (black = no highlight), alpha the glossiness (opaque = small, sharp highlight; transparent =
+    /// broad sheen). Without one, a surface has no highlights.
+    /// </summary>
+    Specular = 32,
 }

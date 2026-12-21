@@ -19,6 +19,7 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
     private SDL_GPUTexture* _glow = null;
     private SDL_GPUTexture* _light = null;
     private SDL_GPUTexture* _normal = null;
+    private SDL_GPUTexture* _specular = null;
 
     private readonly bool _glowFromDiffuse;
     private readonly bool _glowFromLight;
@@ -71,6 +72,16 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
 
             _normal = tex.Pointer;
             maps |= TextureMaps.Normal;
+        }
+
+        if (parameters.SpecularMapStream is not null)
+        {
+            // Alpha is glossiness, not coverage: premultiplying would darken the specular color of matte areas.
+            var (tex, ts) = LoadTextureFromStream(parameters.SpecularMapStream, false);
+            size ??= ts;
+
+            _specular = tex.Pointer;
+            maps |= TextureMaps.Specular;
         }
 
         if (_glowFromDiffuse && _diffuse != null)
@@ -243,10 +254,12 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
         var glow = _glow;
         var light = _light;
         var normal = _normal;
+        var specular = _specular;
         _diffuse = null;
         _glow = null;
         _light = null;
         _normal = null;
+        _specular = null;
 
         // Release on the main thread, after any pending Upload queued by the constructor.
         _actionScheduler.Schedule(() =>
@@ -255,6 +268,7 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
             if (glow != null) SDL_ReleaseGPUTexture(device, glow);
             if (light != null) SDL_ReleaseGPUTexture(device, light);
             if (normal != null) SDL_ReleaseGPUTexture(device, normal);
+            if (specular != null) SDL_ReleaseGPUTexture(device, specular);
         });
 
         _disposed = true;
@@ -279,6 +293,8 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
                 return _light;
             case TextureMaps.Normal:
                 return _normal;
+            case TextureMaps.Specular:
+                return _specular;
             default:
                 return null;
         }

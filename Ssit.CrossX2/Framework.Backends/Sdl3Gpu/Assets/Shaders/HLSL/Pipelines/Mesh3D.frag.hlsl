@@ -2,6 +2,8 @@
 // Keep the lighting math in sync with the Metal shader.
 // Shared by all 3D mesh pipelines. The normal is bump-mapped with the normal map in sampler 1: the normal-mapped
 // pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
+// Specular: Blinn-Phong highlights from the specular map in sampler 4 (RGB = specular color, A = glossiness); textures
+// without one get a 1x1 black map, so no highlights.
 // Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Sampler 2 reads it with
 // depth comparison for filtering (PCF), sampler 3 plainly for the soft shadow blocker search (PCSS).
 
@@ -24,6 +26,8 @@ Texture2D<float> shadowTex           : register(t2, space2);
 SamplerComparisonState shadowSamp    : register(s2, space2);
 Texture2D<float> shadowDepthTex      : register(t3, space2);
 SamplerState shadowDepthSamp         : register(s3, space2);
+Texture2D<float4> specularTex        : register(t4, space2);
+SamplerState specularSamp            : register(s4, space2);
 
 struct LightingUniforms
 {
@@ -41,6 +45,7 @@ struct LightingUniforms
     float4 shadowParams;              // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
     float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
     float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
+    float4 cameraPosition;            // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic camera)
 };
 
 // SDL GPU binding model: fragment uniform buffers live in space3.
@@ -153,7 +158,21 @@ float ComputeShadow(float3 worldPosition, float3 geometricNormal, float2 pixel, 
     return lerp(1.0, lit, lights.shadowParams.w);
 }
 
-float3 ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNormal, float2 pixel, float3 dPdx, float3 dPdy)
+// Blinn-Phong highlight of one light. Normalized: tighter highlights are brighter, so glossy surfaces don't look dim.
+// toLight and toCamera are unit vectors; nDotL is the clamped diffuse term (no highlight on surfaces facing away).
+float SpecularTerm(float3 normal, float3 toLight, float3 toCamera, float shininess, float nDotL)
+{
+    float3 halfVector = toLight + toCamera;
+    halfVector *= rsqrt(max(dot(halfVector, halfVector), 1e-8));
+
+    float nDotH = saturate(dot(normal, halfVector));
+    return (shininess + 2.0) * 0.125 * pow(nDotH, shininess) * nDotL;
+}
+
+// Light reaching the surface: diffuseLight (includes ambient) is multiplied by the surface color, specularLight by the
+// specular map color. normal is the bump-mapped normal, geometricNormal the vertex one (for the shadow lookup).
+void ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNormal, float3 toCamera, float shininess,
+                     float2 pixel, float3 dPdx, float3 dPdy, out float3 diffuseLight, out float3 specularLight)
 {
     // A real branch, not ?: (HLSL evaluates both sides of it): without shadows the map isn't sampled at all.
     float shadow = 1.0;
@@ -166,7 +185,8 @@ float3 ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNorm
         shadowLight = (int)lights.shadowParams.y;
     }
 
-    float3 lighting = lights.ambient.rgb;
+    diffuseLight = lights.ambient.rgb;
+    specularLight = float3(0.0, 0.0, 0.0);
 
     int pointCount = (int)lights.lightCounts.x;
 
@@ -189,13 +209,15 @@ float3 ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNorm
         }
 
         float invDist = rsqrt(max(distSq, 1e-8));
-        float diffuse = max(dot(normal, toLight * invDist), 0.0);
+        toLight *= invDist;
+        float nDotL = max(dot(normal, toLight), 0.0);
 
         // (1 - dist / radius)^2 falloff, same curve as the 2D lights.
-        float attenuation = saturate(1.0 - distSq * invDist * invRadius);
-        attenuation *= attenuation * diffuse;
+        float falloff = saturate(1.0 - distSq * invDist * invRadius);
+        float3 radiance = lights.pointColorIntensity[i].rgb * (lights.pointColorIntensity[i].a * falloff * falloff);
 
-        lighting += lights.pointColorIntensity[i].rgb * (lights.pointColorIntensity[i].a * attenuation);
+        diffuseLight += radiance * nDotL;
+        specularLight += radiance * SpecularTerm(normal, toLight, toCamera, shininess, nDotL);
     }
 
     int spotCount = (int)lights.lightCounts.y;
@@ -232,18 +254,19 @@ float3 ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNorm
 
         spotFactor = spotFactor * spotFactor * (3.0 - 2.0 * spotFactor); // smoothstep(cosOuter, cosInner, cosAngle)
 
-        float diffuse = max(dot(normal, -direction), 0.0);
+        float nDotL = max(dot(normal, -direction), 0.0);
 
-        float attenuation = saturate(1.0 - distSq * invDist * invRadius);
-        attenuation *= attenuation * spotFactor * diffuse;
+        float falloff = saturate(1.0 - distSq * invDist * invRadius);
+        float3 radiance = lights.spotColorIntensity[s].rgb * (lights.spotColorIntensity[s].a * falloff * falloff * spotFactor);
 
-        lighting += lights.spotColorIntensity[s].rgb * (lights.spotColorIntensity[s].a * attenuation);
+        diffuseLight += radiance * nDotL;
+        specularLight += radiance * SpecularTerm(normal, -direction, toCamera, shininess, nDotL);
     }
 
     int globalCount = (int)lights.lightCounts.z;
 
-    // Global lights have no position. With a direction (w = 1) they act like a sun: diffuse on surfaces facing
-    // against the travel direction. Without one (w = 0) they add uniformly, like ambient.
+    // Global lights have no position. With a direction (w = 1) they act like a sun: diffuse and highlights on surfaces
+    // facing against the travel direction. Without one (w = 0) they add uniformly, like ambient, with no highlight.
     [loop]
     for (int g = 0; g < 4; g++)
     {
@@ -253,17 +276,25 @@ float3 ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNorm
         }
 
         float4 globalDirection = lights.globalDirection[g];
-        float diffuse = globalDirection.w > 0.5 ? max(dot(normal, -globalDirection.xyz), 0.0) : 1.0;
+        float3 radiance = lights.globalColorIntensity[g].rgb * lights.globalColorIntensity[g].a;
 
         if (g == shadowLight)
         {
-            diffuse *= shadow;
+            radiance *= shadow;
         }
 
-        lighting += lights.globalColorIntensity[g].rgb * (lights.globalColorIntensity[g].a * diffuse);
-    }
+        if (globalDirection.w > 0.5)
+        {
+            float nDotL = max(dot(normal, -globalDirection.xyz), 0.0);
 
-    return lighting;
+            diffuseLight += radiance * nDotL;
+            specularLight += radiance * SpecularTerm(normal, -globalDirection.xyz, toCamera, shininess, nDotL);
+        }
+        else
+        {
+            diffuseLight += radiance;
+        }
+    }
 }
 
 // Tangent-space normal map (OpenGL convention, green = up in the image) -> world-space normal.
@@ -287,17 +318,31 @@ float3 PerturbNormal(float3 worldNormal, float4 worldTangent, float3 mapSample)
 
 float4 fragmentMain(VertexOut input) : SV_Target0
 {
-    // Diffuse and normal map are always bound: the pipeline falls back to 1x1 white / flat textures.
+    // Diffuse, normal and specular maps are always bound: the pipeline falls back to 1x1 white / flat / black textures.
     // Sampled outside flow control so implicit-derivative sampling stays valid.
     float4 texColor = tex.Sample(samp, input.uv) * input.color;
     float3 normalSample = normalTex.Sample(normalSamp, input.uv).rgb;
+    float4 specularSample = specularTex.Sample(specularSamp, input.uv);
 
     // Derivatives for the shadow filter's receiver plane, outside flow control.
     float3 dPdx = ddx(input.worldPosition);
     float3 dPdy = ddy(input.worldPosition);
 
-    float3 lighting = ComputeLighting(input.worldPosition, PerturbNormal(input.worldNormal, input.worldTangent, normalSample),
-                                      normalize(input.worldNormal), input.position.xy, dPdx, dPdy);
+    float3 toCamera = lights.cameraPosition.w > 0.5
+        ? normalize(lights.cameraPosition.xyz - input.worldPosition)
+        : lights.cameraPosition.xyz;
 
-    return float4(texColor.rgb * lighting, texColor.a);
+    // Glossiness (alpha) 0..1 -> Blinn-Phong exponent 2..128: broad sheen to tight highlight.
+    float shininess = exp2(1.0 + 6.0 * specularSample.a);
+
+    float3 diffuseLight;
+    float3 specularLight;
+    ComputeLighting(input.worldPosition, PerturbNormal(input.worldNormal, input.worldTangent, normalSample),
+                    normalize(input.worldNormal), toCamera, shininess, input.position.xy, dPdx, dPdy,
+                    diffuseLight, specularLight);
+
+    // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.
+    float3 color = texColor.rgb * diffuseLight + specularSample.rgb * specularLight * texColor.a;
+
+    return float4(color, texColor.a);
 }

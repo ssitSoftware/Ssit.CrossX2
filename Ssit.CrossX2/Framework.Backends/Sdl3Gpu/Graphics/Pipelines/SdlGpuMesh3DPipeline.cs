@@ -17,7 +17,9 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// with lighting disabled it gets white ambient and no lights.
 /// It always samples a diffuse texture: a built-in 1x1 white one when none is bound, and a normal map: the texture's
 /// <see cref="TextureMaps.Normal"/> map in the normal-mapped variants, otherwise a built-in 1x1 flat one (128, 128, 255)
-/// that leaves the vertex normal unchanged. All variants share the Mesh3D fragment shader.
+/// that leaves the vertex normal unchanged, and a specular map: the texture's <see cref="TextureMaps.Specular"/> map
+/// (Blinn-Phong highlights, viewed from the camera position derived from the view projection), otherwise a built-in
+/// 1x1 black one (no highlights). All variants share the Mesh3D fragment shader.
 /// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
 /// <para>
@@ -43,6 +45,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
     private readonly SDL_GPUTexture* _whiteTexture;
     private readonly SDL_GPUTexture* _flatNormalTexture;
+    private readonly SDL_GPUTexture* _blackTexture;
     private readonly SDL_GPUSampler* _linearSampler;
     private readonly SDL_GPUSampler* _pointSampler;
 
@@ -81,8 +84,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, vertexShaderName, "vertexMain",
             SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: skinned ? 2 : 1);
         // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map, samplers 2 and 3 = shadow map
-        // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search).
-        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 4, numUniformBuffers: 1);
+        // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search), sampler 4 = specular map.
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 5, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
@@ -164,6 +167,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         _whiteTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 255, 255, 255, 255);
         // Tangent-space (0, 0, 1): the shader decodes 128 as zero, so this leaves the normal exactly as it is.
         _flatNormalTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 128, 128, 255, 255);
+        // No specular color: surfaces without a specular map get no highlights.
+        _blackTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 0, 0, 0, 0);
 
         // Mesh UVs commonly go outside 0..1 (tiling), so 3D samplers repeat instead of clamping.
         _linearSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_LINEAR, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR);
@@ -184,6 +189,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
         var glow = textures.Length > ISdlGpuPipeline.GlowTexture ? textures[ISdlGpuPipeline.GlowTexture] : null;
         var normalMap = _normalMapped && textures.Length > ISdlGpuPipeline.NormalTexture ? textures[ISdlGpuPipeline.NormalTexture] : null;
+        var specularMap = textures.Length > ISdlGpuPipeline.SpecularTexture ? textures[ISdlGpuPipeline.SpecularTexture] : null;
 
         SDL_GPUTexture* texture;
         var globalColor = Vector4.One;
@@ -228,16 +234,20 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
         var shadowTexture = shadows.GetReceiverTexture();
 
-        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[4];
+        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[5];
         samplerBindings[0] = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
         samplerBindings[1] = new SDL_GPUTextureSamplerBinding { texture = normalMap != null ? normalMap : _flatNormalTexture, sampler = sampler };
         // Always bound (a 1x1 stand-in without a valid shadow map); the shader samples it only when shadows are on.
         samplerBindings[2] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.CompareSampler };
         samplerBindings[3] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.DepthSampler };
-        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 4);
+        samplerBindings[4] = new SDL_GPUTextureSamplerBinding { texture = specularMap != null ? specularMap : _blackTexture, sampler = sampler };
+        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 5);
 
         // Glow is emissive: it must not be darkened by the scene lighting.
         var lightingUniforms = CreateLightingUniforms(useLighting: !glowPass);
+
+        // Highlights depend on where they are seen from.
+        lightingUniforms.CameraPosition = GetCameraPosition(_gpuRenderer.RenderStateProvider.ViewProjection);
 
         // Shadows darken the scene lighting, so only receivers in a lit, non-glow pass get them.
         var lightingManager = (LightingManager)_gpuRenderer.LightingManager;
@@ -248,6 +258,28 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         }
 
         SDL_PushGPUFragmentUniformData(commandBuffer, 0, (IntPtr)(&lightingUniforms), (uint)sizeof(LightingUniforms));
+    }
+
+    /// <summary>
+    /// Camera of a view projection matrix: xyz = position with w = 1, or, for an orthographic camera (no position),
+    /// the unit direction towards the camera with w = 0.
+    /// </summary>
+    internal static Vector4 GetCameraPosition(Matrix4x4 viewProjection)
+    {
+        var fallback = new Vector4(0f, 1f, 0f, 0f);
+
+        if (!Matrix4x4.Invert(viewProjection, out var inverse))
+            return fallback;
+
+        // A perspective projection sends the camera to clip (0, 0, k, 0): mapping (0, 0, 1, 0) back gives the camera in
+        // homogeneous form. For an orthographic one it gives the direction of increasing depth (away from the camera).
+        var homogeneous = Vector4.Transform(new Vector4(0f, 0f, 1f, 0f), inverse);
+        var xyz = new Vector3(homogeneous.X, homogeneous.Y, homogeneous.Z);
+
+        if (MathF.Abs(homogeneous.W) > 1e-6f * MathF.Max(1f, xyz.Length()))
+            return new Vector4(xyz / homogeneous.W, 1f);
+
+        return xyz.LengthSquared() > 1e-12f ? new Vector4(-Vector3.Normalize(xyz), 0f) : fallback;
     }
 
     /// <summary>
@@ -448,6 +480,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_ReleaseGPUSampler(_device, _pointSampler);
         SDL_ReleaseGPUTexture(_device, _whiteTexture);
         SDL_ReleaseGPUTexture(_device, _flatNormalTexture);
+        SDL_ReleaseGPUTexture(_device, _blackTexture);
 
         foreach (var pipeline in _pipelines)
         {
@@ -492,6 +525,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         public Vector4 ShadowParams;               // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
         public Vector4 ShadowBias;                 // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
         public Vector4 ShadowFilter;               // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
+        public Vector4 CameraPosition;             // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic)
     }
 
     // Point and spot arrays share this type; both limits are 8, as hardcoded in the shaders.

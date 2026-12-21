@@ -16,7 +16,7 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Renderers;
 /// </summary>
 internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPipelineManager pipelineManager): IPrimitiveRenderer
 {
-    private readonly SDL_GPUTexture*[] _sdlGpuTextures =  new SDL_GPUTexture*[4];
+    private readonly SDL_GPUTexture*[] _sdlGpuTextures =  new SDL_GPUTexture*[5];
 
     /// <summary>
     /// Raw draw of a vertex range, used by the render queue's flush. Does not flush the queue.
@@ -139,6 +139,7 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
             _sdlGpuTextures[1] = sdlTexture.GetMap(TextureMaps.Glow);
             _sdlGpuTextures[2] = sdlTexture.GetMap(TextureMaps.Light);
             _sdlGpuTextures[3] = sdlTexture.GetMap(TextureMaps.Normal);
+            _sdlGpuTextures[4] = sdlTexture.GetMap(TextureMaps.Specular);
         }
         else
         {
@@ -146,6 +147,7 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
             _sdlGpuTextures[1] = null;
             _sdlGpuTextures[2] = null;
             _sdlGpuTextures[3] = null;
+            _sdlGpuTextures[4] = null;
         }
 
         if (type == PrimitiveType.Lines && texture != null)

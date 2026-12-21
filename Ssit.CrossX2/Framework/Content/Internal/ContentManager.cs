@@ -173,6 +173,7 @@ internal class ContentManager: IContentManager, IDisposable
         var glowPath =  name + ".glow_" + ext;
         var lightPath = name + ".light" + ext;
         var normalPath = name + ".norm" + ext;
+        var specularPath = name + ".spec" + ext;
         
         var lightAndGlowPath = name + ".glow" + ext;
 
@@ -182,6 +183,7 @@ internal class ContentManager: IContentManager, IDisposable
         var hasLight = _filesProvider.FileExists(lightPath);
         var hasGlowAndLight = _filesProvider.FileExists(lightAndGlowPath);
         var hasNormal = _filesProvider.FileExists(normalPath);
+        var hasSpecular = _filesProvider.FileExists(specularPath);
 
         return _iocContainer.IoCConstruct<ITexture>(new LoadTextureParameters
         {
@@ -190,6 +192,7 @@ internal class ContentManager: IContentManager, IDisposable
             GlowMapStream = hasGlow ? _filesProvider.Open(glowPath) : null,
             LightMapStream = hasLight ? _filesProvider.Open(lightPath) : hasGlowAndLight ? _filesProvider.Open(lightAndGlowPath) : null,
             NormalMapStream = hasNormal ? _filesProvider.Open(normalPath) : null,
+            SpecularMapStream = hasSpecular ? _filesProvider.Open(specularPath) : null,
             GlowFromLightMap = hasGlowAndLight
         });
     }

@@ -71,6 +71,18 @@ Textures can include diffuse, glow, light, and normal maps. The render host can 
 
 In 3D mode, geometry can use `VertexPcnt` (position, color, normal, texture coordinates) or `VertexPcntt` (the same plus a tangent: xyz along +U, handedness in w). `VertexPcntt` geometry, which includes every `IMeshObject`, is drawn by the normal-mapped pipelines: the texture's normal map (`Name.norm.png`) perturbs the normal per pixel before the 3D lights are applied. Textures without a normal map get a built-in flat 1x1 map, so the result matches unbumped lighting. Use `MeshTangents.Generate` to add tangents to your own `VertexPcnt` triangle lists.
 
+3D geometry also gets specular highlights (Blinn-Phong) from point, spot and directional global lights when its
+texture has a specular map, `Name.spec.png` next to the diffuse file (`TextureMaps.Specular`):
+
+- RGB is the specular color and intensity: black has no highlight, white the full light color. Gray scales it down,
+  a tint colors it (e.g. metals).
+- Alpha is glossiness: opaque gives small, sharp highlights (wet, polished), transparent broad, dull sheen. A map
+  without alpha is fully glossy.
+
+Highlights are seen from the camera set with `Set3DRendering` and are blocked by shadows like the diffuse light.
+Textures without a specular map have no highlights, so existing content looks the same. Specular maps are loaded
+without alpha premultiplication.
+
 ## Shadows
 
 3D geometry can cast and receive shadows from the first directional `GlobalLight` (one with a non-zero direction).
