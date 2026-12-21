@@ -22,6 +22,7 @@ struct VertexOut
     float4 color;
     float3 worldPosition;
     float3 worldNormal;
+    float4 worldTangent;  // xyz = world tangent, w = handedness; zero = no tangent frame
 };
 
 struct VertexUniforms
@@ -30,6 +31,7 @@ struct VertexUniforms
     float4x4 world;                // world (model) matrix, for lighting
     float4x4 normalMatrix;         // inverse transpose of world, translation cleared
     float4 globalColor;
+    float4 tangentParams;          // x = handedness of the world matrix (+1 / -1), yzw unused
 };
 
 // Joint matrices: rest-pose model space -> posed model space. Keep the size in sync with MeshSkin.MaxJoints.
@@ -58,6 +60,8 @@ vertex VertexOut vertexMain(VertexIn in [[stage_in]],
     out.uv = in.uv;
     out.color = in.color * uniforms.globalColor;
     out.worldPosition = (uniforms.world * position).xyz;
+    // VertexPcnt has no tangents: a zero tangent frame makes the fragment shader keep the interpolated normal.
+    out.worldTangent = float4(0.0);
     out.worldNormal = (uniforms.normalMatrix * float4(normal, 0.0)).xyz;
     return out;
 }

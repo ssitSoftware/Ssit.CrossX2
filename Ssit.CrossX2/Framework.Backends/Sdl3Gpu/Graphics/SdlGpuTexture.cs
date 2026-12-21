@@ -18,6 +18,7 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
     private SDL_GPUTexture* _diffuse = null;
     private SDL_GPUTexture* _glow = null;
     private SDL_GPUTexture* _light = null;
+    private SDL_GPUTexture* _normal = null;
 
     private readonly bool _glowFromDiffuse;
     private readonly bool _glowFromLight;
@@ -60,6 +61,16 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
 
             _light = tex.Pointer;
             maps |= TextureMaps.Light;
+        }
+
+        if (parameters.NormalMapStream is not null)
+        {
+            // Normal maps are vector data: premultiplying would scale the vectors by alpha.
+            var (tex, ts) = LoadTextureFromStream(parameters.NormalMapStream, false);
+            size ??= ts;
+
+            _normal = tex.Pointer;
+            maps |= TextureMaps.Normal;
         }
 
         if (_glowFromDiffuse && _diffuse != null)
@@ -231,9 +242,11 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
         var diffuse = _diffuse;
         var glow = _glow;
         var light = _light;
+        var normal = _normal;
         _diffuse = null;
         _glow = null;
         _light = null;
+        _normal = null;
 
         // Release on the main thread, after any pending Upload queued by the constructor.
         _actionScheduler.Schedule(() =>
@@ -241,6 +254,7 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
             if (diffuse != null) SDL_ReleaseGPUTexture(device, diffuse);
             if (glow != null) SDL_ReleaseGPUTexture(device, glow);
             if (light != null) SDL_ReleaseGPUTexture(device, light);
+            if (normal != null) SDL_ReleaseGPUTexture(device, normal);
         });
 
         _disposed = true;
@@ -263,6 +277,8 @@ internal unsafe class SdlGpuTexture: ISdlGpuTexture
                 return _glow != null ? _glow : _glowFromDiffuse ? _diffuse : _glowFromLight ? _light : null;
             case TextureMaps.Light:
                 return _light;
+            case TextureMaps.Normal:
+                return _normal;
             default:
                 return null;
         }

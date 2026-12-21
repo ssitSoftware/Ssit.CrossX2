@@ -15,8 +15,16 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
     private const string CommonHelp = "F9: toggle CRT simulation\nF11: toggle fullscreen";
     private static readonly Vector2 HelpPosition = new(4, 4);
 
+    // Coordinate system axis colors: X red, Y green, Z blue.
+    private static readonly RgbaColor AxisXColor = new(230, 60, 60);
+    private static readonly RgbaColor AxisYColor = new(60, 200, 60);
+    private static readonly RgbaColor AxisZColor = new(70, 110, 255);
+
     private readonly TextRenderingContext _helpTextContext = new();
     private readonly TextRenderingContext _statusTextContext = new();
+
+    // Unit axes (one line per axis), scaled by DrawCoordinateSystem.
+    private IVertexBuffer? _axesBuffer;
     private string? _helpText;
     private IFont? _helpFont;
 
@@ -38,6 +46,7 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
     {
         Services.AppWindowManager.SetTitle("Sample: " + Title);
         Services.AppWindowManager.SetWindowParameters(new Size(1280, 720), new Size(320, 180), WindowedMode.None);
+        _axesBuffer = CreateAxesBuffer();
         OnInitialize();
     }
 
@@ -79,7 +88,65 @@ public class SampleComponent(SampleServices services): IAppComponent, IKeyboardE
     }
 
     void IAppComponent.Resize() => OnResize();
-    void IDisposable.Dispose() => OnDispose();
+    void IDisposable.Dispose()
+    {
+        OnDispose();
+        _axesBuffer?.Dispose();
+        _axesBuffer = null;
+    }
+
+    /// <summary>
+    /// Draws the world coordinate system at (0, 0, 0): X axis red, Y green, Z blue, each <paramref name="length"/>
+    /// world units long. Call it in 3D mode (after <c>Set3DRendering</c>). The current world transform is ignored,
+    /// so the axes stay at the world origin; they are drawn unlit and depth tested (the scene can hide them).
+    /// </summary>
+    protected void DrawCoordinateSystem(float length = 2f)
+    {
+        var renderer = Services.Renderer;
+
+        if (_axesBuffer is null)
+            return;
+
+        if (!renderer.RenderStateProvider.Render3D)
+            throw new InvalidOperationException($"{nameof(DrawCoordinateSystem)} needs 3D rendering - call Set3DRendering first.");
+
+        // Unlit, so the axis colors stay pure (lighting is not part of the saved state).
+        var lightingEnabled = renderer.LightingManager.LightingEnabled;
+        renderer.LightingManager.EnableLighting(false);
+
+        renderer.StateManager.SaveState();
+
+        // Transform() pre-multiplies: inverse * world = identity cancels the sample's world transform, the camera stays.
+        if (Matrix4x4.Invert(renderer.RenderStateProvider.Transform, out var inverseWorld))
+            renderer.StateManager.Transform(inverseWorld);
+
+        renderer.StateManager.Transform(Matrix4x4.CreateScale(length));
+        renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Lines, _axesBuffer, 0, 6);
+
+        renderer.StateManager.RestoreState();
+        renderer.LightingManager.EnableLighting(lightingEnabled);
+    }
+
+    private IVertexBuffer CreateAxesBuffer()
+    {
+        var buffer = Services.Container.IoCConstruct<IVertexBuffer>(new CreateVertexBufferParameters
+        {
+            Components = VertexPcnt.Components,
+            Count = 6
+        });
+
+        // Normals and texture coordinates are unused: the lines are drawn unlit and untextured.
+        buffer.SetData([
+            new VertexPcnt(Vector3.Zero, AxisXColor, Vector3.UnitY, Vector2.Zero),
+            new VertexPcnt(Vector3.UnitX, AxisXColor, Vector3.UnitY, Vector2.Zero),
+            new VertexPcnt(Vector3.Zero, AxisYColor, Vector3.UnitY, Vector2.Zero),
+            new VertexPcnt(Vector3.UnitY, AxisYColor, Vector3.UnitY, Vector2.Zero),
+            new VertexPcnt(Vector3.Zero, AxisZColor, Vector3.UnitY, Vector2.Zero),
+            new VertexPcnt(Vector3.UnitZ, AxisZColor, Vector3.UnitY, Vector2.Zero),
+        ]);
+
+        return buffer;
+    }
 
     private void DrawHelp()
     {

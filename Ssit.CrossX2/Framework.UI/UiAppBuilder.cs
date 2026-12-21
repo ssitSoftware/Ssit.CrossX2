@@ -173,6 +173,7 @@ internal class UiAppBuilder(IIoCContainer container, IRenderHost renderHost) : I
             .AddMapping<FocusableContainer, FocusableContainerHandler>()
             .AddMapping<TextInput, TextInputHandler>()
             .AddMapping<NinePatchCard, NinePatchCardHandler>()
-            .AddMapping<ProgressBarView, ProgressBarViewHandler>();
+            .AddMapping<ProgressBarView, ProgressBarViewHandler>()
+            .AddMapping<ContentView, ContentViewHandler<ContentView>>();
     }
 }

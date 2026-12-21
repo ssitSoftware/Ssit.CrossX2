@@ -23,7 +23,7 @@ public class AnimatedMeshSampleComponent(SampleServices services)
     private const float DisplaySize = 3f;
 
     private float _rotation;
-    private bool _rotate = true;
+    private bool _rotate;
 
     private ResourceHandle<Mesh> _mesh;
     private IMeshAnimator _animator;
@@ -43,7 +43,11 @@ public class AnimatedMeshSampleComponent(SampleServices services)
         
         if (!_mesh.Resource.Textures.HasEmbeddedTextures)
         {
-            _meshTextures = _mesh.Resource.Textures.Slots.Select( o=> Services.ContentManager.Get<ITexture>(o.Path)).ToArray();
+            _meshTextures = _mesh.Resource.Textures.Slots.Select( o=>
+            {
+                var path = o.Path.ToLowerInvariant().Replace(".tga", ".png");
+                return Services.ContentManager.Get<ITexture>(path);
+            }).ToArray();
         }
 
         // The .glb embeds its textures; a mesh with external textures (.x, .gltf) gets them in Textures instead.
@@ -68,7 +72,9 @@ public class AnimatedMeshSampleComponent(SampleServices services)
         var largestSide = MathF.Max(bounds.Size.X, MathF.Max(bounds.Size.Y, bounds.Size.Z));
         var scale = largestSide > 0f ? DisplaySize / largestSide : 1f;
 
-        _fitTransform = Matrix4x4.CreateTranslation(-bounds.Center) * Matrix4x4.CreateScale(scale);
+        var offset = Vector3.Zero;//-bounds.Center + new Vector3(0, 0, 0);
+        
+        _fitTransform = Matrix4x4.CreateTranslation(offset) * Matrix4x4.CreateScale(scale);
     }
 
     protected override void OnUpdate(float dt)
@@ -101,9 +107,7 @@ public class AnimatedMeshSampleComponent(SampleServices services)
     protected override void OnDraw()
     {
         var renderer = Services.Renderer;
-
-        renderer.Clear(RgbaColor.Black);
-
+        
         if (_animator is null)
             return;
 
@@ -112,15 +116,18 @@ public class AnimatedMeshSampleComponent(SampleServices services)
         renderer.LightingManager.EnableLighting(true);
         if (renderer.CurrentPass == RenderPass.Glow)
         {
+            renderer.Clear(RgbaColor.Black);
             renderer.LightingManager.SetAmbientLight(RgbaColor.White);
         }
         else
         {
-            renderer.LightingManager.SetAmbientLight(new RgbaColor(24, 16, 32));
+            renderer.Clear(new RgbaColor(16,8,0));
+            renderer.LightingManager.SetAmbientLight(new RgbaColor(32, 0, 48));
             renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.LightYellow, 1f, new Vector3(0, -5, -5))]);
         }
 
-        renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 1, 5), Vector3.Zero);
+        renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(3, 6, 3), new Vector3(0,0,0));
+        DrawCoordinateSystem();
         renderer.StateManager.SetTextureFilter(TextureFilter.Linear);
 
         // Fit first (center + scale), then spin around the world Y axis. The animator supplies the pose,

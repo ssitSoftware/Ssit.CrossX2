@@ -20,7 +20,7 @@ public interface IRenderer
     /// <summary>
     /// Clears the current render target to the given color.
     /// </summary>
-    void Clear(RgbaColor black);
+    void Clear(RgbaColor color);
     
     /// <summary>
     /// Ambient and dynamic lights.

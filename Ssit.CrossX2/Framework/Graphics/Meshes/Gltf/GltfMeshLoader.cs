@@ -14,9 +14,10 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 /// (with embedded data URIs or buffers/images next to the file).
 /// <para>
 /// Supported: node hierarchy (matrix or TRS) of the default scene, triangle primitives (lists, strips, fans),
-/// POSITION, NORMAL (flat normals are generated when missing), TEXCOORD_n, COLOR_0, float and quantized
-/// (normalized or integer) attributes, base color factor (baked into vertex colors), base color texture
-/// and emissive texture (used as the glow map) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
+/// POSITION, NORMAL (flat normals are generated when missing), TANGENT (calculated with <see cref="MeshTangents"/> when
+/// missing), TEXCOORD_n, COLOR_0, float and quantized (normalized or integer) attributes, base color factor (baked into
+/// vertex colors), base color texture, emissive texture (used as the glow map) and normal texture (the normal map,
+/// sampled with the base color UV set, scale ignored) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
 /// (GLB buffer views, data URIs) are loaded, images referenced by file URI become external slots (path only), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
 /// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
@@ -478,6 +479,9 @@ internal sealed class GltfMeshLoader
 
         var normals = (int?)attributes["NORMAL"] is { } normalAccessor ? ReadVectors3(normalAccessor) : null;
 
+        // Spec: without normals the provided tangents must be ignored (flat normals are generated instead).
+        var tangents = normals is not null && (int?)attributes["TANGENT"] is { } tangentAccessor ? ReadVectors4(tangentAccessor) : null;
+
         // UV set used by the base color texture (TEXCOORD_0 by default).
         var uvSet = (int?)material?["pbrMetallicRoughness"]?["baseColorTexture"]?["texCoord"] ?? 0;
         var uvs = (int?)attributes[$"TEXCOORD_{uvSet}"] is { } uvAccessor ? ReadVectors2(uvAccessor) : null;
@@ -492,6 +496,7 @@ internal sealed class GltfMeshLoader
             skin = ReadSkin(jointsAccessor, weightsAccessor, out maxJointIndex);
 
         CheckCount(normals?.Length, vertexCount, "NORMAL");
+        CheckCount(tangents?.Length, vertexCount, "TANGENT");
         CheckCount(uvs?.Length, vertexCount, "TEXCOORD");
         CheckCount(colors?.Length, vertexCount, "COLOR_0");
         CheckCount(skin?.Length, vertexCount, "JOINTS_0/WEIGHTS_0");
@@ -532,9 +537,25 @@ internal sealed class GltfMeshLoader
             (vertices, skin, indices) = ExpandWithFlatNormals(vertices, skin, indices);
         }
 
+        VertexPcntt[] tangentVertices;
+
+        if (tangents is not null)
+        {
+            tangentVertices = MeshTangents.Combine(vertices, tangents);
+        }
+        else
+        {
+            // Spec: without tangents, they are calculated from the normals and texture coordinates.
+            // Vertices on mirrored UV seams can be split, so the skin data follows the new vertices.
+            var generated = MeshTangents.Generate(vertices, indices);
+            tangentVertices = generated.Vertices;
+            indices = generated.Indices;
+            skin = skin is not null ? generated.Remap(skin) : null;
+        }
+
         var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
         {
-            Vertices = vertices,
+            Vertices = tangentVertices,
             Indices = indices,
             Skin = skin
         });
@@ -708,13 +729,16 @@ internal sealed class GltfMeshLoader
         if (material["emissiveFactor"] is not JArray emissiveFactor || emissiveFactor.All(v => (float)v <= 0f))
             emissiveTexture = null;
 
+        var normalTexture = (int?)material["normalTexture"]?["index"];
+
         var slotIndex = -1;
         var baseColorUri = baseColorTexture is { } b ? GetExternalImageUri(b) : null;
 
         if (baseColorUri is not null)
         {
             // External base color file: the mesh only records it, the caller loads it. A separate glow map
-            // cannot travel with a path; name the files Name.png + Name.glow_.png to get it from the texture loader.
+            // cannot travel with a path; name the files Name.png + Name.glow_.png (+ Name.norm.png for the normal map)
+            // to get them from the texture loader.
             slotIndex = AddTextureSlot(MeshTextureSlot.External(materialName, ResolvePath(baseColorUri), baseColorUri));
         }
         else
@@ -723,12 +747,17 @@ internal sealed class GltfMeshLoader
             if (emissiveTexture is { } e && GetExternalImageUri(e) is not null)
                 emissiveTexture = null;
 
-            if (baseColorTexture is not null || emissiveTexture is not null)
+            // Same for an external normal map.
+            if (normalTexture is { } n && GetExternalImageUri(n) is not null)
+                normalTexture = null;
+
+            if (baseColorTexture is not null || emissiveTexture is not null || normalTexture is not null)
             {
                 var texture = _container.IoCConstruct<ITexture>(new LoadTextureParameters
                 {
                     DiffuseMapStream = baseColorTexture is { } diffuse ? new MemoryStream(ReadEmbeddedImage(diffuse)) : null,
                     GlowMapStream = emissiveTexture is { } glow ? new MemoryStream(ReadEmbeddedImage(glow)) : null,
+                    NormalMapStream = normalTexture is { } normal ? new MemoryStream(ReadEmbeddedImage(normal)) : null,
                 });
                 _createdTextures.Add(texture);
 

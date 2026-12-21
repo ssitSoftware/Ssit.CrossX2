@@ -67,10 +67,20 @@ Texture loading supports related map files next to the diffuse image:
 - `Name.glow_.png` for glow.
 - `Name.light.png` for light.
 - `Name.glow.png` for combined glow/light behavior.
+- `Name.norm.png` for a tangent-space normal map (bump mapping of 3D meshes).
+
+Normal maps use the OpenGL convention (red = +U, green = up in the image, blue = out of the surface; 128 is zero)
+and are loaded as linear data without alpha premultiplication. Maps baked in the DirectX convention (green = down)
+need their green channel inverted. A texture with a normal map lights `VertexPcntt` geometry (all mesh objects) with
+per-pixel normals; a texture without one is lit exactly as before (the pipeline binds a flat 1x1 normal map).
 
 The format is detected from the file content. Mesh loading creates one `IMeshObject` per glTF primitive
 (per material of a `.x` mesh). Node transforms are kept per `MeshPart`, and `Mesh.Bounds` gives the
 model-space bounding box. `.x` files are converted from left-handed to the engine's right-handed space.
+
+Mesh objects are built from `VertexPcntt` vertices (position, color, normal, tangent, texture coordinates).
+glTF `TANGENT` attributes are used when present; otherwise (and always for `.x`) tangents are calculated by
+`MeshTangents.Generate`, which splits vertices on mirrored UV seams so every triangle gets a consistent tangent frame.
 
 ### Mesh textures
 
@@ -78,9 +88,10 @@ Textures are not part of the geometry. `Mesh.Textures` is a `MeshTextureDescript
 `MeshTextureSlot` per texture the parts use (`MeshPart.TextureIndex` indexes the slots):
 
 - Embedded textures (GLB buffer views, data URIs) are loaded with the mesh: `slot.Texture` is set and owned by the mesh
-  (glTF base color as the diffuse map, emissive texture as the glow map).
+  (glTF base color as the diffuse map, emissive texture as the glow map, normal texture as the normal map).
 - External texture files (a `.x` `TextureFilename`, a `.gltf` image `uri`) are only described: `slot.Path` is the
   file path resolved against the mesh folder, ready for `contentManager.Get<ITexture>(slot.Path)`. The mesh never loads them.
+  Put `Name.norm.png` (and `Name.glow_.png`) next to the external `Name.png` to get the normal (and glow) map with it.
 
 Draw a static mesh in 3D mode with its embedded textures, or pass one texture per slot:
 

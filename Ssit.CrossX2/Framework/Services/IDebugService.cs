@@ -1,8 +1,8 @@
 using Ssit.CrossX2.Framework.UI.Values;
 
-namespace Ssit.CrossX2.Framework.Games.Services;
+namespace Ssit.CrossX2.Framework.Services;
 
-public interface IGameDebugService
+public interface IDebugService
 {
     SharedBool ShowDebug { get; }
     void ToggleDebug();

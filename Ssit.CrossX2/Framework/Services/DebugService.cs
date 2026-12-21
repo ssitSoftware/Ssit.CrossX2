@@ -1,8 +1,8 @@
 using Ssit.CrossX2.Framework.UI.Values;
 
-namespace Ssit.CrossX2.Framework.Games.Services;
+namespace Ssit.CrossX2.Framework.Services;
 
-internal class GameDebugService: IGameDebugService, IUpsInfoService
+public class DebugService: IDebugService, IUpsInfoService
 {
     public SharedBool ShowDebug => _showDebug;
 

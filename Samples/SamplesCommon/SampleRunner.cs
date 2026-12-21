@@ -20,8 +20,8 @@ public static class SampleRunner
                 {
                     p.Flags = RenderHostFlags.EnableGlowPass | RenderHostFlags.MatchHeight;
                     p.DesignSize = new Size(640, 360);
-                    p.MaxScale = 2;
-                    p.MinScale = 2;
+                    p.MaxScale = 32;
+                    p.MinScale = 1;
                     
                     configureRenderHost?.Invoke(p);
                 }

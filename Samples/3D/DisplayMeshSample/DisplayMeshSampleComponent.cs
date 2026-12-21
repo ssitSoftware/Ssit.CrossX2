@@ -62,6 +62,7 @@ public class DisplayMeshSampleComponent(SampleServices services): SampleComponen
         renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.White, 1f, new Vector3(0, -5, -5))]);
         
         renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 1, 5), Vector3.Zero);
+        DrawCoordinateSystem();
         renderer.StateManager.SetTextureFilter(TextureFilter.Linear);
 
         // Fit first (center + scale), then spin around the world Y axis.

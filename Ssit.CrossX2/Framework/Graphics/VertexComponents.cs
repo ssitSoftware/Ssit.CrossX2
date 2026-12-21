@@ -22,4 +22,8 @@ public enum VertexComponents
     /// Normal vector
     /// </summary>
     Normal = 8,
+    /// <summary>
+    /// Tangent vector
+    /// </summary>
+    Tangent = 16
 }

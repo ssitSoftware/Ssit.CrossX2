@@ -67,7 +67,9 @@ Render state includes texture filtering, blending, clipping, tinting, and transf
 
 ## Lighting and Glow
 
-Textures can include diffuse, glow, and light maps. The render host can perform a glow pass when `RenderHostFlags.EnableGlowPass` is enabled. During UI rendering or other unlit drawing, disable lighting through `renderer.LightingManager.EnableLighting(false)` and restore it when needed.
+Textures can include diffuse, glow, light, and normal maps. The render host can perform a glow pass when `RenderHostFlags.EnableGlowPass` is enabled. During UI rendering or other unlit drawing, disable lighting through `renderer.LightingManager.EnableLighting(false)` and restore it when needed.
+
+In 3D mode, geometry can use `VertexPcnt` (position, color, normal, texture coordinates) or `VertexPcntt` (the same plus a tangent: xyz along +U, handedness in w). `VertexPcntt` geometry, which includes every `IMeshObject`, is drawn by the normal-mapped pipelines: the texture's normal map (`Name.norm.png`) perturbs the normal per pixel before the 3D lights are applied. Textures without a normal map get a built-in flat 1x1 map, so the result matches unbumped lighting. Use `MeshTangents.Generate` to add tangents to your own `VertexPcnt` triangle lists.
 
 ## Post Rendering
 

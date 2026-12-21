@@ -19,6 +19,7 @@ struct VertexOut
     float4 color         : TEXCOORD1;
     float3 worldPosition : TEXCOORD2;
     float3 worldNormal   : TEXCOORD3;
+    float4 worldTangent  : TEXCOORD4; // xyz = world tangent, w = handedness; zero = no tangent frame
 };
 
 struct VertexUniforms
@@ -27,6 +28,7 @@ struct VertexUniforms
     float4x4 world;               // world (model) matrix, for lighting
     float4x4 normalMatrix;        // inverse transpose of world, translation cleared
     float4 globalColor;
+    float4 tangentParams;         // x = handedness of the world matrix (+1 / -1), yzw unused
 };
 
 // SDL GPU binding model: vertex uniform buffers live in space1, slot N = bN.
@@ -59,6 +61,8 @@ VertexOut vertexMain(VertexIn input)
     output.uv = input.uv;
     output.color = input.color * uniforms.globalColor;
     output.worldPosition = mul(uniforms.world, position).xyz;
+    // VertexPcnt has no tangents: a zero tangent frame makes the fragment shader keep the interpolated normal.
+    output.worldTangent = float4(0.0, 0.0, 0.0, 0.0);
     output.worldNormal = mul(uniforms.normalMatrix, float4(normal, 0.0)).xyz;
     return output;
 }

@@ -1,6 +1,6 @@
-namespace Ssit.CrossX2.Framework.Games.Logic;
+namespace Ssit.CrossX2.Framework.Services;
 
-public interface IGameTimer
+public interface IFixedUpdateTimer
 {
     void Update(float dt);
     float TimeDelta { get; }

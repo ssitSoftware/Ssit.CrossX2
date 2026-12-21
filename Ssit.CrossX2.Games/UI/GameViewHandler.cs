@@ -1,16 +1,16 @@
-using Ssit.CrossX2.Framework.Games.Services;
 using Ssit.CrossX2.Framework.Graphics;
+using Ssit.CrossX2.Framework.Services;
 using Ssit.CrossX2.Framework.UI.Handlers;
 
 namespace Ssit.CrossX2.Framework.Games.UI;
 
 internal class GameViewHandler : BackgroundHandler<GameView>
 {
-    private readonly IGameDebugService _gameDebugService;
+    private readonly IDebugService _debugService;
 
-    public GameViewHandler(CreateHandlerParameters parameters, IGameDebugService gameDebugService = null) : base(parameters)
+    public GameViewHandler(CreateHandlerParameters parameters, IDebugService debugService = null) : base(parameters)
     {
-        _gameDebugService = gameDebugService;
+        _debugService = debugService;
         AttachedView.Active.ValueChanged += ActiveOnValueChanged;
     }
 
@@ -24,7 +24,7 @@ internal class GameViewHandler : BackgroundHandler<GameView>
             gameInstance.Render(renderer, ScreenBounds, pass, CurrentScale);
         }
 
-        if (AttachedView.ShowDebug?.Value ?? _gameDebugService?.ShowDebug?.Value ?? false)
+        if (AttachedView.ShowDebug?.Value ?? _debugService?.ShowDebug?.Value ?? false)
         {
             gameInstance.RenderDebug(renderer, ScreenBounds, CurrentScale);
         }

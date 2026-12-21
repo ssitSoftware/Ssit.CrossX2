@@ -12,10 +12,11 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
     private const byte Lines = 4;
     private const byte Mesh3D = 8;
     private const byte Skinned = 16;
+    private const byte NormalMapped = 32;
 
     private readonly Dictionary<byte, ISdlGpuPipeline> _pipelines = new();
 
-    public ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType, bool skinned = false)
+    public ISdlGpuPipeline GetProperPipeline(bool texturedRendering, PrimitiveType primitiveType, bool skinned = false, bool normalMapped = false)
     {
         var manager = (LightingManager)renderer.LightingManager;
 
@@ -24,9 +25,11 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
         if (renderer.RenderStateProvider.Render3D)
         {
             // The 3D pipeline is always lit (white ambient when lighting is off) and always textured
-            // (built-in white texture when none is given), so only the primitive type matters.
+            // (built-in white texture when none is given), so only the primitive type, skinning and
+            // the vertex format (with or without tangents) matter.
             type = Mesh3D;
             if (primitiveType == PrimitiveType.Lines) type |= Lines;
+            if (normalMapped) type |= NormalMapped;
 
             if (skinned)
             {
@@ -40,6 +43,9 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
         {
             if (skinned)
                 throw new InvalidOperationException("Skinned meshes can be drawn only in 3D mode - call Set3DRendering first.");
+
+            if (normalMapped)
+                throw new InvalidOperationException("Vertices with tangents can be drawn only in 3D mode - call Set3DRendering first.");
 
             if (texturedRendering) type |= Texture;
             if (manager.LightingEnabled) type |= Lighting;
@@ -84,6 +90,15 @@ internal class SdlGpuPipelineManager(IIoCContainer ioCContainer, IRenderer rende
 
             case Mesh3D | Skinned:
                 return ioCContainer.IoCConstruct<SdlGpuSkinnedMesh3DPipeline>();
+
+            case Mesh3D | NormalMapped:
+                return ioCContainer.IoCConstruct<SdlGpuNormalMappedMesh3DPipeline>(SDL_GPUPrimitiveType.SDL_GPU_PRIMITIVETYPE_TRIANGLELIST);
+
+            case Mesh3D | NormalMapped | Lines:
+                return ioCContainer.IoCConstruct<SdlGpuNormalMappedMesh3DPipeline>(SDL_GPUPrimitiveType.SDL_GPU_PRIMITIVETYPE_LINELIST);
+
+            case Mesh3D | NormalMapped | Skinned:
+                return ioCContainer.IoCConstruct<SdlGpuSkinnedNormalMappedMesh3DPipeline>();
         }
 
         return null;

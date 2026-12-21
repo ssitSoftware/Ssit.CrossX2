@@ -19,6 +19,9 @@ internal static unsafe class GpuVertexLayout
         if (components.HasFlag(VertexComponents.Normal))
             stride += sizeof(Vector3);
 
+        if (components.HasFlag(VertexComponents.Tangent))
+            stride += sizeof(Vector4);
+
         if (components.HasFlag(VertexComponents.Texture))
             stride += sizeof(Vector2);
 
@@ -42,6 +45,7 @@ internal static unsafe class GpuVertexLayout
         if (components.HasFlag(VertexComponents.Position)) count++;
         if (components.HasFlag(VertexComponents.Color)) count++;
         if (components.HasFlag(VertexComponents.Normal)) count++;
+        if (components.HasFlag(VertexComponents.Tangent)) count++;
         if (components.HasFlag(VertexComponents.Texture)) count++;
 
         var attributes = new SDL_GPUVertexAttribute[count];
@@ -75,7 +79,7 @@ internal static unsafe class GpuVertexLayout
             offset += (uint)sizeof(RgbaColor);
         }
 
-        // Normal sits between color and texture coordinates, matching the VertexPcnt field order.
+        // Normal sits between color and texture coordinates, matching the VertexPcnt / VertexPcntt field order.
         if (components.HasFlag(VertexComponents.Normal))
         {
             attributes[location] = new SDL_GPUVertexAttribute
@@ -87,6 +91,20 @@ internal static unsafe class GpuVertexLayout
             };
             location++;
             offset += (uint)sizeof(Vector3);
+        }
+
+        // Tangent (xyz + handedness in w) follows the normal, matching the VertexPcntt field order.
+        if (components.HasFlag(VertexComponents.Tangent))
+        {
+            attributes[location] = new SDL_GPUVertexAttribute
+            {
+                location = location,
+                buffer_slot = bufferSlot,
+                format = SDL_GPUVertexElementFormat.SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+                offset = offset,
+            };
+            location++;
+            offset += (uint)sizeof(Vector4);
         }
 
         if (components.HasFlag(VertexComponents.Texture))
@@ -106,7 +124,7 @@ internal static unsafe class GpuVertexLayout
     }
 
     /// <summary>
-    /// Vertex stream of <see cref="VertexSkin"/> (skinned meshes keep it next to the <see cref="VertexPcnt"/> stream).
+    /// Vertex stream of <see cref="VertexSkin"/> (skinned meshes keep it next to the <see cref="VertexPcntt"/> stream).
     /// </summary>
     public static SDL_GPUVertexBufferDescription CreateSkinVertexBufferDescription(uint slot)
     {

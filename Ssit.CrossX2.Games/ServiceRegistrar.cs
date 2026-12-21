@@ -1,6 +1,5 @@
 using Ssit.CrossX2.Framework.Content;
 using Ssit.CrossX2.Framework.Games.HexMap;
-using Ssit.CrossX2.Framework.Games.Services;
 using Ssit.CrossX2.Framework.Games.UI;
 using Ssit.CrossX2.Framework.IoC;
 using Ssit.CrossX2.Framework.UI;
@@ -11,7 +10,6 @@ public static class ServiceRegistrar
 {
     public static IIoCContainerBuilder WithXxGames(this IIoCContainerBuilder builder)
     {
-        builder.WithSingleton<IGameDebugService, GameDebugService>().As<IUpsInfoService>();
         return builder;
     }
     

@@ -10,7 +10,8 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.DirectX;
 /// 32 or 64-bit floats.
 /// <para>
 /// Supported: frame hierarchy (FrameTransformMatrix), meshes with polygon faces (triangulated), MeshNormals
-/// (smooth normals are computed when missing), MeshTextureCoords, MeshVertexColors, MeshMaterialList with inline or
+/// (smooth normals are computed when missing), tangents for normal mapping (always calculated, see <see cref="MeshTangents"/>;
+/// a normal map comes from a <c>Name.norm.png</c> next to the texture file), MeshTextureCoords, MeshVertexColors, MeshMaterialList with inline or
 /// referenced materials (face color baked into vertex colors, TextureFilename as an external texture slot),
 /// SkinWeights (up to 4 influences per vertex, the strongest are kept) and AnimationSets with rotation, scale,
 /// translation and matrix keys (timed by AnimTicksPerSecond; when it is missing the rate is inferred from the keys:
@@ -819,11 +820,15 @@ internal sealed class XFileMeshLoader
             if (indices.Count == 0)
                 continue;
 
+            // .x files carry no tangents: calculate them for normal mapping. Vertices on mirrored UV seams
+            // can be split, so the skin data follows the new vertices.
+            var tangents = MeshTangents.Generate(vertices, indices);
+
             var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
             {
-                Vertices = vertices.ToArray(),
-                Indices = indices.ToArray(),
-                Skin = skin?.ToArray()
+                Vertices = tangents.Vertices,
+                Indices = tangents.Indices,
+                Skin = skin is not null ? tangents.Remap(skin) : null
             });
             _createdMeshObjects.Add(meshObject);
 

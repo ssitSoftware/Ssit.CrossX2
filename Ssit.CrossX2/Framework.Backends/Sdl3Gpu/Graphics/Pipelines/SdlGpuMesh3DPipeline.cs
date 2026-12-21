@@ -9,11 +9,15 @@ using static SDL.SDL3;
 namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 
 /// <summary>
-/// Pipeline for 3D meshes (<see cref="VertexPcnt"/> vertices). The transform it receives is the full
+/// Pipeline for 3D geometry with <see cref="VertexPcnt"/> vertices; the normal-mapped variants
+/// (<see cref="SdlGpuNormalMappedMesh3DPipeline"/>, <see cref="SdlGpuSkinnedNormalMappedMesh3DPipeline"/>) take
+/// <see cref="VertexPcntt"/> vertices and bump-map the lighting with the texture's normal map. The transform it receives is the full
 /// World * View * Projection matrix; the world matrix alone (<see cref="IRenderStateProvider.Transform"/>)
 /// is used to light in world space. It is always lit: ambient, global, point and 3D spot lights;
 /// with lighting disabled it gets white ambient and no lights.
-/// It always samples a diffuse texture: a built-in 1x1 white one when none is bound.
+/// It always samples a diffuse texture: a built-in 1x1 white one when none is bound, and a normal map: the texture's
+/// <see cref="TextureMaps.Normal"/> map in the normal-mapped variants, otherwise a built-in 1x1 flat one (128, 128, 255)
+/// that leaves the vertex normal unchanged. All variants share the Mesh3D fragment shader.
 /// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
 /// </summary>
@@ -23,12 +27,15 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     private readonly SDL_GPUDevice* _device;
     private readonly SDL_GPUGraphicsPipeline*[] _pipelines = new SDL_GPUGraphicsPipeline*[SdlGpuBlendStateFactory.AllModes.Length];
 
+    private readonly bool _normalMapped;
+
     private readonly SDL_GPUTexture* _whiteTexture;
+    private readonly SDL_GPUTexture* _flatNormalTexture;
     private readonly SDL_GPUSampler* _linearSampler;
     private readonly SDL_GPUSampler* _pointSampler;
 
     public SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType)
-        : this(gpuRenderer, primitiveType, skinned: false)
+        : this(gpuRenderer, primitiveType, skinned: false, normalMapped: false)
     {
     }
 
@@ -38,24 +45,39 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     /// True for GPU skinning: the SkinnedMesh3D vertex shader with a second vertex stream (<see cref="VertexSkin"/>, slot 1)
     /// and a second vertex uniform buffer (joint matrices, slot 1).
     /// </param>
-    protected SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType, bool skinned)
+    /// <param name="normalMapped">
+    /// True for bump mapping: <see cref="VertexPcntt"/> vertices (with tangents) and the Mesh3DTangent / SkinnedMesh3DTangent
+    /// vertex shaders; the texture's normal map is sampled (flat 1x1 fallback when the texture has none).
+    /// </param>
+    protected SdlGpuMesh3DPipeline(SdlGpuRenderer gpuRenderer, SDL_GPUPrimitiveType primitiveType, bool skinned, bool normalMapped)
     {
         _gpuRenderer = gpuRenderer;
         _device = gpuRenderer.Device;
+        _normalMapped = normalMapped;
 
-        SDL_GPUShader* vertexShader = skinned
-            ? GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.SkinnedMesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 2)
-            : GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.vert", "vertexMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: 1);
-        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 1, numUniformBuffers: 1);
+        var vertexShaderName = (skinned, normalMapped) switch
+        {
+            (false, false) => "Pipelines.Mesh3D.vert",
+            (true, false) => "Pipelines.SkinnedMesh3D.vert",
+            (false, true) => "Pipelines.Mesh3DTangent.vert",
+            (true, true) => "Pipelines.SkinnedMesh3DTangent.vert",
+        };
+
+        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, vertexShaderName, "vertexMain",
+            SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: skinned ? 2 : 1);
+        // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map.
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 2, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
 
+        var vertexComponents = normalMapped ? VertexPcntt.Components : VertexPcnt.Components;
+
         var vertexBufferCount = skinned ? 2 : 1;
         var vertexBufferDescriptions = stackalloc SDL_GPUVertexBufferDescription[vertexBufferCount];
-        vertexBufferDescriptions[0] = GpuVertexLayout.CreateVertexBufferDescription(VertexPcnt.Components);
+        vertexBufferDescriptions[0] = GpuVertexLayout.CreateVertexBufferDescription(vertexComponents);
 
-        var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(VertexPcnt.Components);
+        var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(vertexComponents);
 
         if (skinned)
         {
@@ -124,6 +146,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_ReleaseGPUShader(_device, fragmentShader);
 
         _whiteTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 255, 255, 255, 255);
+        // Tangent-space (0, 0, 1): the shader decodes 128 as zero, so this leaves the normal exactly as it is.
+        _flatNormalTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 128, 128, 255, 255);
 
         // Mesh UVs commonly go outside 0..1 (tiling), so 3D samplers repeat instead of clamping.
         _linearSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_LINEAR, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR);
@@ -136,6 +160,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
         var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
         var glow = textures.Length > ISdlGpuPipeline.GlowTexture ? textures[ISdlGpuPipeline.GlowTexture] : null;
+        var normalMap = _normalMapped && textures.Length > ISdlGpuPipeline.NormalTexture ? textures[ISdlGpuPipeline.NormalTexture] : null;
 
         SDL_GPUTexture* texture;
         var globalColor = Vector4.One;
@@ -161,19 +186,25 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         var normalMatrix = Matrix4x4.Invert(world, out var inverseWorld) ? Matrix4x4.Transpose(inverseWorld) : world;
         normalMatrix.Translation = Vector3.Zero;
 
+        // A mirroring world matrix (negative determinant) flips the handedness of the transformed tangent frame.
+        var tangentHandedness = world.GetDeterminant() < 0f ? -1f : 1f;
+
         var vertexUniforms = new VertexUniforms
         {
             WorldViewProjection = transform,
             World = world,
             NormalMatrix = normalMatrix,
             GlobalColor = globalColor,
+            TangentParams = new Vector4(tangentHandedness, 0f, 0f, 0f),
         };
         SDL_PushGPUVertexUniformData(commandBuffer, 0, (IntPtr)(&vertexUniforms), (uint)sizeof(VertexUniforms));
 
         var sampler = _gpuRenderer.RenderStateProvider.TextureFilter == TextureFilter.Point ? _pointSampler : _linearSampler;
 
-        var samplerBinding = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
-        SDL_BindGPUFragmentSamplers(renderPass, 0, &samplerBinding, 1);
+        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[2];
+        samplerBindings[0] = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
+        samplerBindings[1] = new SDL_GPUTextureSamplerBinding { texture = normalMap != null ? normalMap : _flatNormalTexture, sampler = sampler };
+        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 2);
 
         // Glow is emissive: it must not be darkened by the scene lighting.
         var lightingUniforms = CreateLightingUniforms(useLighting: !glowPass);
@@ -268,6 +299,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_ReleaseGPUSampler(_device, _linearSampler);
         SDL_ReleaseGPUSampler(_device, _pointSampler);
         SDL_ReleaseGPUTexture(_device, _whiteTexture);
+        SDL_ReleaseGPUTexture(_device, _flatNormalTexture);
 
         foreach (var pipeline in _pipelines)
         {
@@ -276,6 +308,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         }
     }
 
+    // Must match VertexUniforms in the Mesh3D / SkinnedMesh3D / Mesh3DTangent / SkinnedMesh3DTangent vertex shaders.
     [StructLayout(LayoutKind.Sequential)]
     private struct VertexUniforms
     {
@@ -283,6 +316,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         public Matrix4x4 World;        // world (model) matrix, for world-space positions
         public Matrix4x4 NormalMatrix; // inverse transpose of World, translation cleared
         public Vector4 GlobalColor;
+        public Vector4 TangentParams;  // x = handedness of the world matrix (+1 / -1), yzw unused
     }
 
     // Kept separate from the 2D lighting uniforms: those lights live in the screen plane, these in 3D world space.

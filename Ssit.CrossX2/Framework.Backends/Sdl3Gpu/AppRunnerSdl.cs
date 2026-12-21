@@ -59,6 +59,7 @@ internal static class AppRunnerSdl
             .WithSingleton<IVirtualGameInput, VirtualGameInput>()
             .WithSingleton<ISmartTextRenderer, SmartTextRenderer>()
             .WithSingleton<IAppTimer, AppTimer>()
+            .WithSingleton<IDebugService, DebugService>().As<IUpsInfoService>()
             .WithImplementation<ITexture, SdlGpuTexture>()
             .WithImplementation<IMeshObject, SdlGpuMeshObject>()
             .WithImplementation<IMeshAnimator, MeshAnimator>()

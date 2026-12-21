@@ -97,7 +97,7 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
     public event Action<object> Message;
     public IMessenger Messenger => this;
     
-    private readonly IGameTimer _timer;
+    private readonly IFixedUpdateTimer _timer;
     private readonly IGameClock _clock;
 
     private readonly IActionScheduler _scheduler;
@@ -151,7 +151,7 @@ public class AabbGameInstance : IGameInstance, IMessenger, IGameRendererFilter
         Parameters parameters)
     {
         _contentCache = container.IoCConstruct<IContentCache>();
-        _timer = container.IoCConstruct<GameTimer>(new GameTimer.Parameters
+        _timer = container.IoCConstruct<FixedUpdateTimer>(new FixedUpdateTimer.Parameters
         {
             MinUps = parameters.MinPhisicsUPS,
             MaxUps = parameters.MaxPhisicsUPS

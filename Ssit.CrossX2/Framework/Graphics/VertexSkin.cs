@@ -5,7 +5,7 @@ namespace Ssit.CrossX2.Framework.Graphics;
 
 /// <summary>
 /// Skinning data of one mesh vertex: up to four joints and their weights.
-/// It goes to the GPU in its own vertex stream next to <see cref="VertexPcnt"/>
+/// It goes to the GPU in its own vertex stream next to <see cref="VertexPcntt"/>
 /// (see <see cref="CreateMeshObjectParameters.Skin"/>).
 /// </summary>
 /// <param name="joints">Joint indices into the skin's joint list (whole numbers stored as floats).</param>

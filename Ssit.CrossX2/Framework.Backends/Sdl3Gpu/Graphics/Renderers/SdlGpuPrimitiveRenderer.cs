@@ -16,7 +16,7 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Renderers;
 /// </summary>
 internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPipelineManager pipelineManager): IPrimitiveRenderer
 {
-    private readonly SDL_GPUTexture*[] _sdlGpuTextures =  new SDL_GPUTexture*[3];
+    private readonly SDL_GPUTexture*[] _sdlGpuTextures =  new SDL_GPUTexture*[4];
 
     /// <summary>
     /// Raw draw of a vertex range, used by the render queue's flush. Does not flush the queue.
@@ -43,7 +43,7 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
 
         FlushRenderQueue();
 
-        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture, false, out _);
+        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcntt.Components, texture, false, out _);
 
         var vertexBufferBinding = new SDL_GPUBufferBinding
         {
@@ -71,12 +71,12 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
 
         FlushRenderQueue();
 
-        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcnt.Components, texture, true, out var pipeline);
+        var renderPass = BindPipeline(PrimitiveType.Triangles, VertexPcntt.Components, texture, true, out var pipeline);
 
         // Joint palette goes to vertex uniform slot 1 (slot 0 holds the transforms pushed by Bind).
         ((SdlGpuSkinnedMesh3DPipeline)pipeline).PushJointMatrices(renderer.CommandBuffer, jointMatrices);
 
-        // Slot 0: VertexPcnt, slot 1: VertexSkin.
+        // Slot 0: VertexPcntt, slot 1: VertexSkin.
         var vertexBufferBindings = stackalloc SDL_GPUBufferBinding[2];
         vertexBufferBindings[0] = new SDL_GPUBufferBinding { buffer = sdlMesh.VertexBufferHandle, offset = 0 };
         vertexBufferBindings[1] = new SDL_GPUBufferBinding { buffer = sdlMesh.SkinBufferHandle, offset = 0 };
@@ -126,12 +126,14 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
             _sdlGpuTextures[0] = sdlTexture.GetMap(TextureMaps.Diffuse);
             _sdlGpuTextures[1] = sdlTexture.GetMap(TextureMaps.Glow);
             _sdlGpuTextures[2] = sdlTexture.GetMap(TextureMaps.Light);
+            _sdlGpuTextures[3] = sdlTexture.GetMap(TextureMaps.Normal);
         }
         else
         {
             _sdlGpuTextures[0] = null;
             _sdlGpuTextures[1] = null;
             _sdlGpuTextures[2] = null;
+            _sdlGpuTextures[3] = null;
         }
 
         if (type == PrimitiveType.Lines && texture != null)
@@ -141,14 +143,17 @@ internal unsafe class SdlGpuPrimitiveRenderer(SdlGpuRenderer renderer, ISdlGpuPi
 
         var render3D = renderer.RenderStateProvider.Render3D;
 
-        if (render3D && components != VertexPcnt.Components)
+        if (render3D && components != VertexPcnt.Components && components != VertexPcntt.Components)
         {
             throw new InvalidOperationException(
-                $"3D rendering requires {nameof(VertexPcnt)} vertices ({VertexPcnt.Components}), got {components}. " +
+                $"3D rendering requires {nameof(VertexPcnt)} ({VertexPcnt.Components}) or {nameof(VertexPcntt)} ({VertexPcntt.Components}) vertices, got {components}. " +
                 "Sprites, text and geometry from the render queue are 2D only - restore the 2D state before drawing them.");
         }
 
-        pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type, skinned);
+        // VertexPcntt (with tangents) selects the normal-mapped 3D pipelines.
+        var normalMapped = render3D && components == VertexPcntt.Components;
+
+        pipeline = pipelineManager.GetProperPipeline(_sdlGpuTextures[0] != null, type, skinned, normalMapped);
         
         var commandBuffer = renderer.CommandBuffer;
         // 3D passes carry the depth buffer, 2D passes don't; switching mode restarts the pass.

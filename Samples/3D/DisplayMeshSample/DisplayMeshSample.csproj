@@ -13,7 +13,7 @@
 
     <ItemGroup>
       <!-- Served by SimpleAppInitializer's "assets:" drive as assets:/Resources/<file> -->
-      <EmbeddedResource Include="Resources\*.glb" />
+      <EmbeddedResource Include="Resources\**" />
     </ItemGroup>
 
 </Project>

@@ -1,7 +1,8 @@
 namespace Ssit.CrossX2.Framework.Graphics;
 
 /// <summary>
-/// GPU mesh geometry: an indexed triangle list of <see cref="VertexPcnt"/> vertices, optionally with
+/// GPU mesh geometry: an indexed triangle list of <see cref="VertexPcntt"/> vertices (drawn bump-mapped when the texture
+/// has a <see cref="TextureMaps.Normal"/> map), optionally with
 /// <see cref="VertexSkin"/> skinning data.
 /// Create it through the IoC container with <see cref="CreateMeshObjectParameters"/> and draw it in 3D mode
 /// with <see cref="Renderers.IPrimitiveRenderer.RenderMesh"/> (or <see cref="Renderers.IPrimitiveRenderer.RenderSkinnedMesh"/> when skinned).

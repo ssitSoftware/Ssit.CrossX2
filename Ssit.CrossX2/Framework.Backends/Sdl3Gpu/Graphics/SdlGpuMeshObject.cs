@@ -6,7 +6,7 @@ using static SDL.SDL3;
 namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics;
 
 /// <summary>
-/// SDL GPU implementation of <see cref="IMeshObject"/>: a <see cref="VertexPcnt"/> vertex buffer, a 32-bit index buffer
+/// SDL GPU implementation of <see cref="IMeshObject"/>: a <see cref="VertexPcntt"/> vertex buffer, a 32-bit index buffer
 /// and, for skinned meshes, a second <see cref="VertexSkin"/> vertex buffer (bound to vertex slot 1).
 /// The data is copied into a transfer buffer in the constructor; the GPU upload runs on the main thread,
 /// because content can be loaded from worker threads (same reason as in <see cref="SdlGpuTexture"/>).
@@ -61,7 +61,7 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
         IndexCount = indices.Length;
         IsSkinned = skin is not null;
 
-        var vertexBytes = (uint)(vertices.Length * sizeof(VertexPcnt));
+        var vertexBytes = (uint)(vertices.Length * sizeof(VertexPcntt));
         var indexBytes = (uint)(indices.Length * sizeof(uint));
         var skinBytes = skin is not null ? (uint)(skin.Length * sizeof(VertexSkin)) : 0u;
 
@@ -79,7 +79,7 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
             throw;
         }
 
-        // One transfer buffer for all: vertices, indices, then skin data (36, 4 and 32 byte elements keep 4-byte alignment).
+        // One transfer buffer for all: vertices, indices, then skin data (52, 4 and 32 byte elements keep 4-byte alignment).
         var transferBufferCreateInfo = new SDL_GPUTransferBufferCreateInfo
         {
             usage = SDL_GPUTransferBufferUsage.SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD,
@@ -104,7 +104,7 @@ internal sealed unsafe class SdlGpuMeshObject : IMeshObject
             throw new InvalidOperationException($"SDL_MapGPUTransferBuffer failed: {error}");
         }
 
-        new ReadOnlySpan<VertexPcnt>(vertices).CopyTo(new Span<VertexPcnt>(mapped, vertices.Length));
+        new ReadOnlySpan<VertexPcntt>(vertices).CopyTo(new Span<VertexPcntt>(mapped, vertices.Length));
         new ReadOnlySpan<uint>(indices).CopyTo(new Span<uint>(mapped + vertexBytes, indices.Length));
 
         if (skin is not null)

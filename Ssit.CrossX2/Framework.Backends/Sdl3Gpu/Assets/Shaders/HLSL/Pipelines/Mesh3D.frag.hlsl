@@ -1,5 +1,7 @@
 // Direct3D 12 port of Metal/Pipelines/Mesh3D.frag.metal (ps_5_1).
 // Keep the lighting math in sync with the Metal shader.
+// Shared by all 3D mesh pipelines. The normal is bump-mapped with the normal map in sampler 1: the normal-mapped
+// pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
 
 struct VertexOut
 {
@@ -8,11 +10,14 @@ struct VertexOut
     float4 color         : TEXCOORD1;
     float3 worldPosition : TEXCOORD2;
     float3 worldNormal   : TEXCOORD3;
+    float4 worldTangent  : TEXCOORD4; // xyz = world tangent, w = handedness; zero = no tangent frame
 };
 
 // SDL GPU binding model: fragment sampler N binds to tN/sN in space2.
 Texture2D<float4> tex : register(t0, space2);
 SamplerState samp     : register(s0, space2);
+Texture2D<float4> normalTex : register(t1, space2);
+SamplerState normalSamp     : register(s1, space2);
 
 struct LightingUniforms
 {
@@ -131,13 +136,33 @@ float3 ComputeLighting(float3 worldPosition, float3 normal)
     return lighting;
 }
 
+// Tangent-space normal map (OpenGL convention, green = up in the image) -> world-space normal.
+float3 PerturbNormal(float3 worldNormal, float4 worldTangent, float3 mapSample)
+{
+    float3 n = normalize(worldNormal);
+
+    // 128 decodes to exactly zero, so the flat fallback map (128, 128, 255) gives (0, 0, 1): the unchanged normal.
+    float3 m = clamp((mapSample * 255.0 - 128.0) / 127.0, -1.0, 1.0);
+
+    // Gram-Schmidt: re-orthogonalize the interpolated tangent. A zero tangent (no tangent frame) stays zero.
+    float3 t = worldTangent.xyz - n * dot(n, worldTangent.xyz);
+    t *= rsqrt(max(dot(t, t), 1e-12));
+    float3 b = cross(n, t) * (worldTangent.w < 0.0 ? -1.0 : 1.0);
+
+    float3 p = t * m.x + b * m.y + n * m.z;
+    float lengthSq = dot(p, p);
+
+    return lengthSq > 1e-12 ? p * rsqrt(lengthSq) : n;
+}
+
 float4 fragmentMain(VertexOut input) : SV_Target0
 {
-    // Diffuse is always bound: the pipeline falls back to a 1x1 white texture.
+    // Diffuse and normal map are always bound: the pipeline falls back to 1x1 white / flat textures.
     // Sampled outside flow control so implicit-derivative sampling stays valid.
     float4 texColor = tex.Sample(samp, input.uv) * input.color;
+    float3 normalSample = normalTex.Sample(normalSamp, input.uv).rgb;
 
-    float3 lighting = ComputeLighting(input.worldPosition, normalize(input.worldNormal));
+    float3 lighting = ComputeLighting(input.worldPosition, PerturbNormal(input.worldNormal, input.worldTangent, normalSample));
 
     return float4(texColor.rgb * lighting, texColor.a);
 }

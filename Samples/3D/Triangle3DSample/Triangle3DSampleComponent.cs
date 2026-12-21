@@ -56,6 +56,7 @@ public class Triangle3DSampleComponent(SampleServices services): SampleComponent
         renderer.LightingManager.SetGlobalLights([new GlobalLight(RgbaColor.White, 1f, new Vector3(0, -5, -5))]);
         
         renderer.StateManager.Set3DRendering(MathF.PI / 3, renderer.TargetSize, new Vector3(0, 2, 5), Vector3.Zero);
+        DrawCoordinateSystem();
         renderer.StateManager.Transform(Matrix4x4.CreateRotationY(_rotation));
 
         renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Triangles, _vertexBuffer, 0, 6);

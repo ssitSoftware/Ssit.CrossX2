@@ -6,9 +6,10 @@ namespace Ssit.CrossX2.Framework.Graphics;
 public class CreateMeshObjectParameters
 {
     /// <summary>
-    /// Vertices of the mesh.
+    /// Vertices of the mesh, with tangents for normal mapping. Vertices without tangents can be converted
+    /// with <see cref="Meshes.MeshTangents"/>.
     /// </summary>
-    public VertexPcnt[] Vertices { get; init; }
+    public VertexPcntt[] Vertices { get; init; }
     /// <summary>
     /// Triangle list indices into <see cref="Vertices"/>; three per triangle, counter-clockwise front faces.
     /// </summary>

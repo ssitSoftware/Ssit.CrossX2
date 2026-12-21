@@ -1,7 +1,4 @@
-using Ssit.CrossX2.Framework.Games.Services;
-using Ssit.CrossX2.Framework.Services;
-
-namespace Ssit.CrossX2.Framework.Games.Logic;
+namespace Ssit.CrossX2.Framework.Services;
 
 /// <summary>
 /// Picks a fixed physics time delta (1 / TargetUps, UPS = physics updates per second) that stays in sync with the display.
@@ -10,7 +7,7 @@ namespace Ssit.CrossX2.Framework.Games.Logic;
 /// of physics updates. Only when even the refresh rate itself is above MaxUps, a whole
 /// divisor of it is used instead (240 Hz → 120, 80, 60...).
 /// </summary>
-internal class GameTimer(IAppWindowManager windowManager, IUpsInfoService upsInfoService, GameTimer.Parameters parameters): IGameTimer
+public class FixedUpdateTimer(IAppWindowManager windowManager, IUpsInfoService upsInfoService, FixedUpdateTimer.Parameters parameters): IFixedUpdateTimer
 {
     public class Parameters
     {
