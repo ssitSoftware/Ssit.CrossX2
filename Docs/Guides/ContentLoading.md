@@ -96,7 +96,9 @@ Textures are not part of the geometry. `Mesh.Textures` is a `MeshTextureDescript
 `MeshTextureSlot` per texture the parts use (`MeshPart.TextureIndex` indexes the slots):
 
 - Embedded textures (GLB buffer views, data URIs) are loaded with the mesh: `slot.Texture` is set and owned by the mesh
-  (glTF base color as the diffuse map, emissive texture as the glow map, normal texture as the normal map).
+  (glTF base color as the diffuse map, emissive texture as the glow map, normal texture as the normal map). Materials with
+  the `KHR_materials_pbrSpecularGlossiness` extension use its diffuse texture as the diffuse map and its
+  specular-glossiness texture as the specular map.
 - External texture files (a `.x` `TextureFilename`, a `.gltf` image `uri`) are only described: `slot.Path` is the
   file path resolved against the mesh folder, ready for `contentManager.Get<ITexture>(slot.Path)`. The mesh never loads them.
   Put `Name.norm.png` (and `Name.glow_.png`) next to the external `Name.png` to get the normal (and glow) map with it.

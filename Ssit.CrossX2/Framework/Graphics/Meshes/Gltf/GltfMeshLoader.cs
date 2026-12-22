@@ -22,6 +22,11 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 /// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
 /// <para>
+/// Materials of the older specular-glossiness workflow (KHR_materials_pbrSpecularGlossiness) use their diffuse factor and
+/// texture as the base color, and their specular-glossiness texture as the specular map (specular and glossiness factors
+/// are ignored).
+/// </para>
+/// <para>
 /// In files without animations, rigid primitives that use the same texture slot, alpha cutoff and sidedness are merged into one part: every part is a
 /// separate draw call, and exported foliage or props often have hundreds of tiny nodes. See <see cref="CreateParts"/>.
 /// </para>
@@ -606,7 +611,7 @@ internal sealed class GltfMeshLoader
         var tangents = normals is not null && (int?)attributes["TANGENT"] is { } tangentAccessor ? ReadVectors4(tangentAccessor) : null;
 
         // UV set used by the base color texture (TEXCOORD_0 by default).
-        var uvSet = (int?)material?["pbrMetallicRoughness"]?["baseColorTexture"]?["texCoord"] ?? 0;
+        var uvSet = (int?)GetBaseColorTexture(material)?["texCoord"] ?? 0;
         var uvs = (int?)attributes[$"TEXCOORD_{uvSet}"] is { } uvAccessor ? ReadVectors2(uvAccessor) : null;
 
         var colors = (int?)attributes["COLOR_0"] is { } colorAccessor ? ReadColors(colorAccessor) : null;
@@ -818,9 +823,23 @@ internal sealed class GltfMeshLoader
 
     // ---------------------------------------------------------------- materials
 
+    /// <summary>
+    /// Specular-glossiness description of a material; null when it uses the standard metallic-roughness one.
+    /// </summary>
+    private static JToken GetSpecularGlossiness(JObject material) => material?["extensions"]?["KHR_materials_pbrSpecularGlossiness"];
+
+    private static JToken GetBaseColorTexture(JObject material)
+        => GetSpecularGlossiness(material) is { } specularGlossiness
+            ? specularGlossiness["diffuseTexture"]
+            : material?["pbrMetallicRoughness"]?["baseColorTexture"];
+
     private static Vector4 GetBaseColorFactor(JObject material)
     {
-        if (material?["pbrMetallicRoughness"]?["baseColorFactor"] is JArray f && f.Count == 4)
+        var factor = GetSpecularGlossiness(material) is { } specularGlossiness
+            ? specularGlossiness["diffuseFactor"]
+            : material?["pbrMetallicRoughness"]?["baseColorFactor"];
+
+        if (factor is JArray f && f.Count == 4)
             return new Vector4((float)f[0], (float)f[1], (float)f[2], (float)f[3]);
 
         return Vector4.One;
@@ -843,7 +862,7 @@ internal sealed class GltfMeshLoader
         var material = (JObject)_root["materials"][materialIndex];
         var materialName = (string)material["name"];
 
-        var baseColorTexture = (int?)material["pbrMetallicRoughness"]?["baseColorTexture"]?["index"];
+        var baseColorTexture = (int?)GetBaseColorTexture(material)?["index"];
 
         // The emissive texture only emits when the emissive factor is not black (its default).
         var emissiveTexture = (int?)material["emissiveTexture"]?["index"];
@@ -851,6 +870,9 @@ internal sealed class GltfMeshLoader
             emissiveTexture = null;
 
         var normalTexture = (int?)material["normalTexture"]?["index"];
+
+        // Same content as a specular map: RGB = specular color, alpha = glossiness.
+        var specularTexture = (int?)GetSpecularGlossiness(material)?["specularGlossinessTexture"]?["index"];
 
         var slotIndex = -1;
         var baseColorUri = baseColorTexture is { } b ? GetExternalImageUri(b) : null;
@@ -872,6 +894,10 @@ internal sealed class GltfMeshLoader
             if (normalTexture is { } n && GetExternalImageUri(n) is not null)
                 normalTexture = null;
 
+            // And for an external specular map.
+            if (specularTexture is { } s && GetExternalImageUri(s) is not null)
+                specularTexture = null;
+
             if (baseColorTexture is not null || emissiveTexture is not null || normalTexture is not null)
             {
                 var texture = _container.IoCConstruct<ITexture>(new LoadTextureParameters
@@ -879,6 +905,7 @@ internal sealed class GltfMeshLoader
                     DiffuseMapStream = baseColorTexture is { } diffuse ? new MemoryStream(ReadEmbeddedImage(diffuse)) : null,
                     GlowMapStream = emissiveTexture is { } glow ? new MemoryStream(ReadEmbeddedImage(glow)) : null,
                     NormalMapStream = normalTexture is { } normal ? new MemoryStream(ReadEmbeddedImage(normal)) : null,
+                    SpecularMapStream = specularTexture is { } specular ? new MemoryStream(ReadEmbeddedImage(specular)) : null,
                 });
                 _createdTextures.Add(texture);
 
