@@ -10,6 +10,8 @@ internal struct RenderState()
     public BlendMode BlendMode = BlendMode.AlphaBlend;
     public TextureFilter TextureFilter = TextureFilter.Point;
     public RectangleF? ClipRect = null; 
+    // In render target pixels; null is the whole render target.
+    public RectangleF? Viewport = null;
     public RgbaColor TintColor = RgbaColor.White;
     public bool Render3D = false;
     public ShadowMode ShadowMode = ShadowMode.None;

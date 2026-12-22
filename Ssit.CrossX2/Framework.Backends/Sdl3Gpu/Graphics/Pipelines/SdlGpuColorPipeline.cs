@@ -86,11 +86,12 @@ internal unsafe class SdlGpuColorPipeline : ISdlGpuPipeline
         var pipeline = _pipelines[(int)GpuRenderer.RenderStateProvider.BlendMode];
         SDL_BindGPUGraphicsPipeline(renderPass, pipeline);
 
-        var targetSize = GpuRenderer.TargetSize;
+        // 2D coordinates are relative to the viewport (the whole target when none is set).
+        var viewport = GpuRenderer.RenderStateProvider.Viewport;
 
         var screenUniforms = new ScreenUniforms
         {
-            ScreenSize = new Vector4(targetSize.Width, targetSize.Height, 0f, 0f),
+            ScreenSize = new Vector4(viewport.Width, viewport.Height, 0f, 0f),
             Transform = transform,
         };
         SDL_PushGPUVertexUniformData(commandBuffer, 0, (IntPtr)(&screenUniforms), (uint)sizeof(ScreenUniforms));

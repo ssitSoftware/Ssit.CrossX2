@@ -26,6 +26,7 @@ public static class StateManagerExtensions
     /// <param name="stateManager">State manager to set the view projection matrix on.</param>
     /// <param name="fieldOfView">Vertical field of view in radians, in range (0, π).</param>
     /// <param name="targetSize">Size of the render target used to compute the aspect ratio (usually <see cref="IRenderer.TargetSize"/>).
+    /// With a viewport set use the overload with the aspect ratio and <see cref="IRenderStateProvider.Viewport"/>.
     /// When its height is 0, an aspect ratio of 1 is used.</param>
     /// <param name="cameraPosition">Camera position in world space.</param>
     /// <param name="cameraTarget">Point in world space the camera looks at. Must differ from <paramref name="cameraPosition"/>.</param>

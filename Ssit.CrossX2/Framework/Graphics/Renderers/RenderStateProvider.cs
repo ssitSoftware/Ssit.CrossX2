@@ -2,7 +2,7 @@ using System.Numerics;
 
 namespace Ssit.CrossX2.Framework.Graphics.Renderers;
 
-internal class RenderStateProvider : IRenderStateProvider
+internal class RenderStateProvider(StateManager.IUpdateHwModeHandler handler) : IRenderStateProvider
 {
     private RenderState _state;
     
@@ -11,6 +11,8 @@ internal class RenderStateProvider : IRenderStateProvider
     public BlendMode BlendMode => _state.BlendMode;
     public TextureFilter TextureFilter => _state.TextureFilter;
     public RectangleF? ClipRect => _state.ClipRect;
+    // Not resolved in Update: the target can change (SetRenderTarget) without a state change.
+    public RectangleF Viewport => _state.Viewport ?? new RectangleF(Vector2.Zero, (handler?.TargetSize ?? Size.Zero).ToVector());
     public RgbaColor TintColor => _state.TintColor;
     public bool Render3D => _state.Render3D;
     public ShadowMode ShadowMode => _state.ShadowMode;

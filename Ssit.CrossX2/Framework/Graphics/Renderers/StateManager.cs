@@ -6,6 +6,10 @@ public class StateManager : IStateManager
 {
     public interface IUpdateHwModeHandler
     {
+        /// <summary>
+        /// Size of the current render target: the viewport when none is set.
+        /// </summary>
+        Size TargetSize { get; }
         void Flush();
         /// <summary>
         /// Starts drawing shadow casters for the camera <paramref name="viewProjection"/> into the shadow map.
@@ -19,6 +23,11 @@ public class StateManager : IStateManager
     }
 
     public IRenderStateProvider StateProvider => _stateProvider;
+
+    /// <summary>
+    /// True when a viewport is set, false when drawing covers the whole render target by default.
+    /// </summary>
+    internal bool IsViewportSet => _state.Viewport.HasValue;
     
     private readonly Stack<RenderState> _savedStates = new ();
     
@@ -30,7 +39,9 @@ public class StateManager : IStateManager
     public void RestoreState()
     {
         var blendMode = _state.BlendMode;
+        var textureFilter = _state.TextureFilter;
         var clipRect = _state.ClipRect;
+        var viewport = _state.Viewport;
         var transform = _state.Transform;
         var tintColor = _state.TintColor;
         var render3D = _state.Render3D;
@@ -40,7 +51,7 @@ public class StateManager : IStateManager
         _state = _savedStates.Pop();
         
         if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection
-            || _state.ShadowMode != shadowMode)
+            || _state.ShadowMode != shadowMode || _state.Viewport != viewport || _state.TextureFilter != textureFilter)
         {
             OnStateUpdated();
         }
@@ -150,7 +161,6 @@ public class StateManager : IStateManager
     public void SetClipRect(RectangleF? clipRect, bool intersectExisting = true)
     {
         if (!clipRect.HasValue && _state.ClipRect == null) return;
-        if (clipRect.HasValue && _state.ClipRect.HasValue && _state.ClipRect.Value.Equals(clipRect.Value)) return;
 
         if (clipRect.HasValue)
         {
@@ -169,13 +179,33 @@ public class StateManager : IStateManager
             
             clipRect = new RectangleF(minX, minY, maxX - minX, maxY - minY);
 
+            // Drawing is relative to the viewport, the clip rectangle is kept in render target pixels.
+            if (_state.Viewport.HasValue)
+            {
+                clipRect = clipRect.Value.Offset(_state.Viewport.Value.TopLeft);
+            }
+
             if (intersectExisting && _state.ClipRect.HasValue)
             {
                 clipRect = clipRect.Value.Intersect(_state.ClipRect.Value);
             }
         }
+
+        if (_state.ClipRect == clipRect) return;
         
         _state.ClipRect = clipRect;
+        OnStateUpdated();
+    }
+
+    public void SetViewport(RectangleF? viewport)
+    {
+        if (viewport is { } v && !(v.Width > 0 && v.Height > 0 && float.IsFinite(v.X) && float.IsFinite(v.Y)
+                                   && float.IsFinite(v.Width) && float.IsFinite(v.Height)))
+            throw new ArgumentOutOfRangeException(nameof(viewport), $"Viewport must be finite and not empty, got ({v.X}, {v.Y}, {v.Width}, {v.Height}).");
+
+        if (_state.Viewport == viewport) return;
+
+        _state.Viewport = viewport;
         OnStateUpdated();
     }
 
@@ -194,12 +224,13 @@ public class StateManager : IStateManager
     }
 
     private RenderState _state = new();
-    private readonly RenderStateProvider _stateProvider = new();
+    private readonly RenderStateProvider _stateProvider;
     private readonly IUpdateHwModeHandler _handler;
 
     public StateManager(IUpdateHwModeHandler handler)
     {
         _handler = handler;
+        _stateProvider = new RenderStateProvider(handler);
         _stateProvider.Update(_state);
     }
 }

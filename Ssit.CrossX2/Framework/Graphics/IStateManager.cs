@@ -3,7 +3,7 @@ using System.Numerics;
 namespace Ssit.CrossX2.Framework.Graphics;
 
 /// <summary>
-/// Stack-based render state: transform, tint, blend mode, texture filter and clipping.
+/// Stack-based render state: transform, tint, blend mode, texture filter, clipping and viewport.
 /// Wrap temporary changes in <see cref="SaveState"/> / <see cref="RestoreState"/>.
 /// </summary>
 public interface IStateManager
@@ -21,8 +21,8 @@ public interface IStateManager
     /// </summary>
     void Reset();
     /// <summary>
-    /// Returns the current state to the default one (identity transform, white tint, no clipping, default blend mode
-    /// and texture filter) without touching the saved states. Wrap it in <see cref="SaveState"/> / <see cref="RestoreState"/>.
+    /// Returns the current state to the default one (identity transform, white tint, no clipping, the whole render target
+    /// as the viewport, default blend mode and texture filter) without touching the saved states. Wrap it in <see cref="SaveState"/> / <see cref="RestoreState"/>.
     /// </summary>
     void ResetCurrentState();
     /// <summary>
@@ -54,6 +54,16 @@ public interface IStateManager
     /// Restricts drawing to clipRect (null removes clipping). By default the rectangle is intersected with the current one.
     /// </summary>
     void SetClipRect(RectangleF? clipRect, bool intersectExisting = true);
+    /// <summary>
+    /// Sets the part of the render target that is drawn into. The viewport works like a render target of its own size:
+    /// 2D drawing has (0, 0) in its top-left corner, 3D clip space is mapped to it, nothing is drawn outside it and
+    /// <see cref="IRenderer.Clear"/> fills only it. The current transform doesn't apply to it, and the clip rectangle set
+    /// before stays where it was on the render target.
+    /// Read it (e.g. for the size to draw in) from <see cref="IRenderStateProvider.Viewport"/>.
+    /// </summary>
+    /// <param name="viewport">Area in render target pixels, not empty; null for the whole render target.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The viewport is empty or not finite.</exception>
+    void SetViewport(RectangleF? viewport);
     /// <summary>
     /// Enables 3D rendering - sets the view projection matrix.
     /// The current transform is reset to identity and from now on acts as the world matrix: geometry is drawn with

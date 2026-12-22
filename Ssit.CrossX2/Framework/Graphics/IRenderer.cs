@@ -9,19 +9,24 @@ namespace Ssit.CrossX2.Framework.Graphics;
 public interface IRenderer
 {
     /// <summary>
-    /// Size in pixels of the current render target (or the window when none is set).
+    /// Size in pixels of the current render target (or the window when none is set). The area being drawn into can be
+    /// smaller, see <see cref="IRenderStateProvider.Viewport"/>.
     /// </summary>
     Size TargetSize { get; }
     /// <summary>
     /// Pass being rendered (normal color or glow).
     /// </summary>
     RenderPass CurrentPass { get; }
-    
     /// <summary>
-    /// Clears the current render target to the given color.
+    /// Clears the current render target to the given color. When a viewport is set, only the viewport is cleared
+    /// (inside the clip rectangle, if any). The depth buffer is always cleared whole.
     /// </summary>
     void Clear(RgbaColor color);
-    
+    /// <summary>
+    /// Clears only the depth buffer of the current render target (all of it, also outside the viewport), so 3D geometry
+    /// drawn from now on isn't hidden by what was drawn before.
+    /// </summary>
+    void ClearDepth();
     /// <summary>
     /// Ambient and dynamic lights.
     /// </summary>

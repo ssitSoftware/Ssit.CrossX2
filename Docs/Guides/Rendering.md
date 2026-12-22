@@ -63,7 +63,31 @@ public void Draw(IRenderer renderer, ITexture texture)
 
 ## Render State
 
-Render state includes texture filtering, blending, clipping, tinting, and transforms. Reset or set state explicitly when drawing independent systems so rendering behavior does not leak between callers.
+Render state includes texture filtering, blending, clipping, the viewport, tinting, and transforms. Reset or set state explicitly when drawing independent systems so rendering behavior does not leak between callers.
+
+### Viewport
+
+`StateManager.SetViewport` limits drawing to a part of the render target, given in render target pixels; null goes back
+to the whole target. `RenderStateProvider.Viewport` returns the current one, or `(0, 0, TargetSize.Width,
+TargetSize.Height)` when none is set. It is part of the render state, so `SaveState` / `RestoreState` keep it.
+
+```csharp
+renderer.StateManager.SaveState();
+renderer.StateManager.SetViewport(new RectangleF(100, 50, 320, 180));
+
+var viewport = renderer.RenderStateProvider.Viewport;
+renderer.StateManager.Set3DRendering(MathF.PI / 3, viewport.Width / viewport.Height, cameraPosition, cameraTarget);
+DrawScene(renderer);
+
+renderer.StateManager.RestoreState();
+```
+
+- 2D drawing and `SetClipRect` are relative to the viewport: (0, 0) is its top-left corner.
+- `Clear` fills only the viewport, but clears the whole depth buffer. `ClearDepth` clears just the depth buffer.
+- `TargetSize` is still the size of the whole render target. Use the viewport for the size and aspect ratio of content.
+
+`ContentView` draws its `ContentRenderer` this way: into the current render target, with the viewport set to the view's
+bounds.
 
 ## Lighting and Glow
 

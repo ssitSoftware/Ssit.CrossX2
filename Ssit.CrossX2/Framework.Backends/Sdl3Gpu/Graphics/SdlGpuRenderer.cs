@@ -423,9 +423,63 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         if (Shadows.InPass)
             return;
 
+        if (!ClearsWholeTarget())
+        {
+            ClearViewport(color);
+            return;
+        }
+
         EndCurrentGpuRenderPass();
         _depthClearPending = true;
         BeginNewRenderPass(color);
+    }
+
+    public void ClearDepth()
+    {
+        if (Shadows.InPass)
+            return;
+
+        EndCurrentGpuRenderPass();
+        _depthClearPending = true;
+    }
+
+    private bool ClearsWholeTarget()
+    {
+        if (!_stateManager.IsViewportSet)
+            return true;
+
+        var target = new RectangleF(Vector2.Zero, TargetSize.ToVector());
+
+        return RenderStateProvider.Viewport.Intersect(target) == target
+               && (RenderStateProvider.ClipRect is not { } clipRect || clipRect.Intersect(target) == target);
+    }
+
+    /// <summary>
+    /// The clear of a GPU render pass covers the whole target and ignores the viewport and the scissor,
+    /// so a part of the target is cleared by drawing a rectangle over it.
+    /// </summary>
+    private void ClearViewport(RgbaColor color)
+    {
+        var viewport = RenderStateProvider.Viewport;
+        var clipRect = RenderStateProvider.ClipRect;
+        var lightingEnabled = _lightingManager.LightingEnabled;
+
+        _lightingManager.EnableLighting(false);
+        _stateManager.SaveState();
+
+        // The clip rectangle is in target pixels, so it goes before the viewport.
+        _stateManager.ResetCurrentState();
+        _stateManager.SetClipRect(clipRect);
+        _stateManager.SetViewport(viewport);
+        _stateManager.SetBlendMode(BlendMode.None);
+
+        GeometryRenderer.FillRectangle(new RectangleF(Vector2.Zero, viewport.Size), color);
+        Flush();
+
+        _stateManager.RestoreState();
+        _lightingManager.EnableLighting(lightingEnabled);
+
+        _depthClearPending = true;
     }
     
     internal void EndCurrentGpuRenderPass(bool flushQueue = true)
@@ -495,6 +549,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
 
         _currentPassHasDepth = useDepth;
 
+        ApplyViewport();
         ApplyClipRect();
     }
 
@@ -521,6 +576,23 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
 
         var scissor = new SDL_Rect { x = 0, y = 0, w = size, h = size };
         SDL_SetGPUScissor(_gpuRenderPass, &scissor);
+    }
+
+    private void ApplyViewport()
+    {
+        var area = RenderStateProvider.Viewport;
+
+        var viewport = new SDL_GPUViewport
+        {
+            x = area.X,
+            y = area.Y,
+            w = area.Width,
+            h = area.Height,
+            min_depth = 0f,
+            max_depth = 1f
+        };
+
+        SDL_SetGPUViewport(CurrentGpuRenderPass, &viewport);
     }
 
     private void ApplyClipRect()

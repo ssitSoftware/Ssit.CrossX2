@@ -1,94 +1,77 @@
 using System.Numerics;
 using Ssit.CrossX2.Framework.Graphics;
-using Ssit.CrossX2.Framework.IoC;
 using Ssit.CrossX2.Framework.UI.Views;
 
 namespace Ssit.CrossX2.Framework.UI.Handlers;
 
 /// <summary>
-/// Draws <see cref="ContentView.ContentRenderer"/> into an offscreen render target of the view's size in pixels,
-/// then draws the target in the view's bounds. The content renderer draws with the default state, its top-left
-/// at (0, 0) and <see cref="IRenderer.TargetSize"/> as its size.
+/// Draws <see cref="ContentView.ContentRenderer"/> directly into the current render target, with the viewport set to the
+/// view's bounds. The content renderer draws with the default state (the parent's clipping and tint are kept), its
+/// top-left at (0, 0) and the size of <see cref="IRenderStateProvider.Viewport"/> as its size.
+/// The tint (opacity) applies to 2D drawing only; a parent container with opacity fades 3D content as well.
 /// </summary>
-public class ContentViewHandler<TContentView>(ViewHandler.CreateHandlerParameters parameters, IIoCContainer container) 
+public class ContentViewHandler<TContentView>(ViewHandler.CreateHandlerParameters parameters) 
     : ViewHandler<TContentView>(parameters) where TContentView: ContentView
 {
-    /// <summary>
-    /// Render target of the content (created on first draw, recreated when the view size changes).
-    /// </summary>
-    private IRenderTarget _renderTarget;
-
     protected override void OnDraw(IRenderer renderer)
     {
         var contentRenderer = AttachedView.ContentRenderer;
         if (contentRenderer is null)
             return;
 
-        // Whole pixels covering the view - the same rounding as the offscreen drawing of ChildrenContainerHandler.
-        var bounds = ScreenBounds;
-        var left = (int)MathF.Floor(bounds.X);
-        var top = (int)MathF.Floor(bounds.Y);
-        var width = (int)MathF.Ceiling(bounds.Right) - left;
-        var height = (int)MathF.Ceiling(bounds.Bottom) - top;
+        var state = renderer.RenderStateProvider;
+        var tint = state.TintColor;
+        var clipRect = state.ClipRect;
 
-        if (width <= 0 || height <= 0)
+        // Hidden by a transition; 3D drawing doesn't use the tint, so it has to be skipped here.
+        if (tint.A == 0 || !TryGetViewport(state, out var viewport))
             return;
-
-        var renderTarget = GetRenderTarget(new Size(width, height));
-        var previousTarget = renderer.CurrentRenderTarget;
 
         renderer.StateManager.SaveState();
         try
         {
-            renderer.SetRenderTarget(renderTarget);
-
-            // No parent transform, tint and clipping - the content gets the whole target.
+            // No parent transform (it is already in the viewport). The clip rectangle is in render target pixels,
+            // so it is put back before the viewport is set.
             renderer.StateManager.ResetCurrentState();
-            renderer.Clear(RgbaColor.Transparent);
+            renderer.StateManager.SetClipRect(clipRect);
+            renderer.StateManager.Tint(tint);
+            renderer.StateManager.SetViewport(viewport);
 
+            // The depth buffer is shared with everything drawn into this render target before.
+            renderer.ClearDepth();
             contentRenderer.Render(renderer);
         }
         finally
         {
-            renderer.SetRenderTarget(previousTarget);
             renderer.StateManager.RestoreState();
         }
-
-        // Back in the parent state (transform, clipping and tint).
-        renderer.StateManager.SaveState();
-        renderer.StateManager.SetTextureFilter(TextureFilter.Point);
-        renderer.SpriteRenderer.Draw(renderTarget, new RectangleF(left, top, width, height), null, Vector2.Zero);
-        renderer.StateManager.RestoreState();
     }
 
-    private IRenderTarget GetRenderTarget(Size size)
+    /// <summary>
+    /// Whole render target pixels covering the view, moved and scaled by the current transform (e.g. a transition).
+    /// </summary>
+    private bool TryGetViewport(IRenderStateProvider state, out RectangleF viewport)
     {
-        if (_renderTarget?.Size != size)
-        {
-            _renderTarget?.Dispose();
-            _renderTarget = container.IoCConstruct<IRenderTarget>(new CreateRenderTargetParameters
-            {
-                Size = size
-            });
-        }
+        var bounds = ScreenBounds;
+        var origin = state.Viewport.TopLeft;
+        var topLeft = Vector2.Transform(bounds.TopLeft, state.Transform) + origin;
+        var bottomRight = Vector2.Transform(bounds.BottomRight, state.Transform) + origin;
 
-        return _renderTarget;
+        viewport = default;
+
+        if (!(bottomRight.X > topLeft.X && bottomRight.Y > topLeft.Y))
+            return false;
+
+        var left = MathF.Floor(topLeft.X);
+        var top = MathF.Floor(topLeft.Y);
+
+        viewport = new RectangleF(left, top, MathF.Ceiling(bottomRight.X) - left, MathF.Ceiling(bottomRight.Y) - top);
+        return true;
     }
 
     public override void Update(float dt)
     {
         base.Update(dt);
         AttachedView?.Updatable?.Update(dt);
-    }
-
-    protected override void OnDispose(bool disposing)
-    {
-        base.OnDispose(disposing);
-
-        if (disposing)
-        {
-            _renderTarget?.Dispose();
-            _renderTarget = null;
-        }
     }
 }

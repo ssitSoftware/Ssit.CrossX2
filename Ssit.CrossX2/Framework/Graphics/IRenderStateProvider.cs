@@ -20,9 +20,14 @@ public interface IRenderStateProvider
     /// </summary>
     TextureFilter TextureFilter { get; }
     /// <summary>
-    /// Current clipping rectangle, null when drawing is not clipped.
+    /// Current clipping rectangle in render target pixels, null when drawing is not clipped.
     /// </summary>
     RectangleF? ClipRect { get; }
+    /// <summary>
+    /// Current viewport in render target pixels (see <see cref="IStateManager.SetViewport"/>). When none is set, the whole
+    /// render target: (0, 0, TargetSize.Width, TargetSize.Height).
+    /// </summary>
+    RectangleF Viewport { get; }
     /// <summary>
     /// Current accumulated scale factor.
     /// </summary>
