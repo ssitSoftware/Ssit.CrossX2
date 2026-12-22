@@ -10,7 +10,7 @@ namespace Ssit.CrossX2.Framework.Games.Logic.Objects.Characters;
 public abstract class CharacterObject<TCharacter> : SpriteGameObject, IBodyEventsReceiver, IActivationHandler, ISteeringCharacter, IPositionObject where TCharacter: CharacterObject<TCharacter>
 {
     TParameters IGameObject.GetParameters<TParameters>() => GetParameters<TParameters>();
-    SteeringState<ISteeringCharacter> ISteeringCharacter.CurrentSteeringState => SteeringStateMachine.InternalStateMachine.CurrentState;
+    SteeringState<ISteeringCharacter> ISteeringCharacter.CurrentSteeringState => SteeringStateMachine.CurrentState;
     
     ISteeringInput ISteeringCharacter.SteeringInput => SteeringInput;
     
@@ -33,7 +33,7 @@ public abstract class CharacterObject<TCharacter> : SpriteGameObject, IBodyEvent
 
     void IBodyEventsReceiver.OnCollision(ICollider source, ICollider other, Vector2 impact)
     {
-        SteeringStateMachine.InternalStateMachine.CurrentState?.Collission((TCharacter)this, source, other, impact);
+        SteeringStateMachine.CurrentState?.Collision((TCharacter)this, source, other, impact);
     }
     
     public void SetSteeringState(string name) => SteeringStateMachine.SetSteeringState(name);
@@ -52,7 +52,7 @@ public abstract class CharacterObject<TCharacter> : SpriteGameObject, IBodyEvent
     protected void InitializeSteeringStateMachine()
     {
         SteeringStateMachine = new SpriteGameObjectStateMachine<TCharacter, ISteeringCharacter>((TCharacter)this);
-        SteeringStateMachine.InternalStateMachine.OnStateChanged += SteeringStateMachineOnOnStateChanged;
+        SteeringStateMachine.OnStateChanged += SteeringStateMachineOnOnStateChanged;
     }
     
     protected virtual void DetectOnGround()
@@ -60,11 +60,7 @@ public abstract class CharacterObject<TCharacter> : SpriteGameObject, IBodyEvent
         this.DetectOnGround(out SteeringParameters.IsOnGround, out SteeringParameters.IsOnPlatform, out SteeringParameters.IsOnStaticGround, out SteeringParameters.GroundMaterial, GroundDetectionEpsilon);
     }
     
-    private static void SteeringStateMachineOnOnStateChanged(object sender, SteeringState<ISteeringCharacter> _)
-    {
-        var sm = (SteeringStateMachine<ISteeringCharacter>)sender;
-        ((CharacterObject<TCharacter>)sm.Object).DetectOnGround();
-    }
+    private void SteeringStateMachineOnOnStateChanged(object sender, SteeringState<ISteeringCharacter> _) => DetectOnGround();
 
     protected override void OnUpdate(float dt)
     {
@@ -83,7 +79,7 @@ public abstract class CharacterObject<TCharacter> : SpriteGameObject, IBodyEvent
         
         Body.RemoveEventsReceiver(this);
         
-        SteeringStateMachine.InternalStateMachine.OnStateChanged -= SteeringStateMachineOnOnStateChanged;
+        SteeringStateMachine.OnStateChanged -= SteeringStateMachineOnOnStateChanged;
         SoundContainer?.Dispose();
     }
 

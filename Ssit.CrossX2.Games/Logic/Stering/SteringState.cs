@@ -17,7 +17,7 @@ public abstract class SteeringState<TObject>
     public void SequenceFinished(TObject obj, string name) => OnSequenceFinished(obj, name);
     public void Event(TObject obj, ISpriteEvent @event) => OnEvent(obj, @event);
     
-    public void Collission(TObject obj, ICollider source, ICollider other, Vector2 impact) => OnCollision(obj, source, other, impact);   
+    public void Collision(TObject obj, ICollider source, ICollider other, Vector2 impact) => OnCollision(obj, source, other, impact);   
     
     protected virtual void OnCollision(TObject obj, ICollider source, ICollider other, Vector2 impact)
     {

@@ -1,5 +1,3 @@
-using Ssit.CrossX2.Framework.Content;
-using Ssit.CrossX2.Framework.Games.HexMap;
 using Ssit.CrossX2.Framework.Games.UI;
 using Ssit.CrossX2.Framework.IoC;
 using Ssit.CrossX2.Framework.UI;
@@ -22,13 +20,6 @@ public static class ServiceRegistrar
                 .AddMapping<PointMeterView, PointMeterViewHandler>()
                 .AddMapping<CoinMeterView, CoinMeterViewHandler>());
         
-        return builder;
-    }
-
-    public static IIoCContainerBuilder WithHexTileset(this IIoCContainerBuilder builder)
-    {
-        builder.WithPostBuildDelegate<IContentManager>((cm, container) =>
-            cm.RegisterLoader<HexTileset>(path => HexTilesetLoader.Load(path, cm.FilesProvider, container)));
         return builder;
     }
 }

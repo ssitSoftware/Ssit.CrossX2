@@ -8,25 +8,30 @@ namespace Ssit.CrossX2.Framework.Games.Logic.Objects;
 public class SpriteGameObjectStateMachine<TObject, TStateObject> : SpriteInstance.IHandler, IUpdatable where TObject: SpriteGameObject, TStateObject
 {
     private readonly TObject _obj;
-    public SteeringStateMachine<TStateObject> InternalStateMachine { get; }
     
     private readonly Dictionary<string, string> _sequenceMapping = new();
     private readonly Dictionary<string, SteeringState<TStateObject>> _SteeringStates = new();
+    
+    public bool Debug { get; set; }
+    
+    public SteeringState<TStateObject> CurrentState { get; private set; }
+    
+    /// <summary>
+    /// Raised after the new state is entered and its sprite sequence is set.
+    /// </summary>
+    public event EventHandler<SteeringState<TStateObject>> OnStateChanged;
     
     public SpriteGameObjectStateMachine(TObject obj)
     {
         _obj = obj;
         obj.AddUpdatableInternal(this);
         
-        InternalStateMachine = new SteeringStateMachine<TStateObject>(obj);
-        InternalStateMachine.OnStateChanged += OnStateChanged;
-
         obj.Sprite.Handler = this;
     }
 
     public void SetSteeringState(string stateName)
     {
-        if (stateName.Equals(InternalStateMachine.CurrentState?.Name ?? ""))
+        if (stateName.Equals(CurrentState?.Name ?? ""))
             return;
         
         if (!_SteeringStates.TryGetValue(stateName, out var state))
@@ -34,7 +39,7 @@ public class SpriteGameObjectStateMachine<TObject, TStateObject> : SpriteInstanc
             throw new Exception($"State {stateName} not found");
         }
         
-        InternalStateMachine.SetState(state);
+        SetState(state);
     }
     
     /// <summary>
@@ -43,7 +48,9 @@ public class SpriteGameObjectStateMachine<TObject, TStateObject> : SpriteInstanc
     /// </summary>
     public void ResetSteeringState(string stateName)
     {
-        InternalStateMachine.Reset();
+        CurrentState?.Exit(_obj);
+        CurrentState = null;
+        
         SetSteeringState(stateName);
     }
 
@@ -60,7 +67,25 @@ public class SpriteGameObjectStateMachine<TObject, TStateObject> : SpriteInstanc
         return this;
     }
     
-    private void OnStateChanged(object sender, SteeringState<TStateObject> state)
+    private void SetState(SteeringState<TStateObject> state)
+    {
+        CurrentState?.Exit(_obj);
+        CurrentState = state;
+        CurrentState.Enter(_obj);
+        
+        // Entering the state or starting its sequence (events of the first frame) may already change the state again
+        var enteredState = CurrentState;
+        
+        SetStateSequence(enteredState);
+        OnStateChanged?.Invoke(this, enteredState);
+
+        if (Debug)
+        {
+            Console.WriteLine($"SpriteGameObjectStateMachine<{typeof(TObject).Name}>: {CurrentState.Name}");
+        }
+    }
+
+    private void SetStateSequence(SteeringState<TStateObject> state)
     {
         if (!_sequenceMapping.TryGetValue(state.Name, out var sequenceName))
         {
@@ -72,23 +97,23 @@ public class SpriteGameObjectStateMachine<TObject, TStateObject> : SpriteInstanc
 
     void SpriteInstance.IHandler.OnSpriteEvent(SpriteInstance instance, ISpriteEvent @event)
     {
-        InternalStateMachine.CurrentState?.Event(_obj, @event);
+        CurrentState?.Event(_obj, @event);
         _obj.CallSpriteEvent(@event);
     }
 
     void SpriteInstance.IHandler.OnSequenceFinished(SpriteInstance instance, string sequenceName, bool reverse)
     {
-        InternalStateMachine.CurrentState?.SequenceFinished(_obj, sequenceName);
+        CurrentState?.SequenceFinished(_obj, sequenceName);
         _obj.CallSequenceFinished(sequenceName);
     }
     
     void IUpdatable.Update(float dt)
     {
-        InternalStateMachine.CurrentState?.Update(_obj, dt);
+        CurrentState?.Update(_obj, dt);
     }
     
     void IUpdatable.FixedUpdate(float dt)
     {
-        InternalStateMachine.CurrentState?.FixedUpdate(_obj, dt);
+        CurrentState?.FixedUpdate(_obj, dt);
     }
 }
