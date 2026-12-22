@@ -29,6 +29,15 @@ public interface IMeshAnimator
         void OnSequenceFinished(IMeshAnimator animator, string sequenceName)
         {
         }
+
+        /// <summary>
+        /// Called from <see cref="Update"/> for every event of the current sequence (<see cref="Animation.MeshAnimation.Events"/>)
+        /// that the playback passes, in playback order. An event on the first frame is raised by the first update after
+        /// the sequence is set, and again each time it loops.
+        /// </summary>
+        void OnEvent(IMeshAnimator animator, string eventName)
+        {
+        }
     }
 
     /// <summary>
@@ -54,9 +63,11 @@ public interface IMeshAnimator
     string CurrentSequence { get; }
 
     /// <summary>
-    /// Position in the current sequence in seconds.
+    /// Position in the current sequence in seconds. Set it to continue a sequence from a remembered position;
+    /// the value is clamped to the sequence. Setting it raises no events: the playback goes on as if it had just reached
+    /// that position, so an event exactly there counts as already raised.
     /// </summary>
-    float Time { get; }
+    float Time { get; set; }
 
     /// <summary>
     /// Length of the current sequence in seconds; 0 when none is set.
@@ -96,7 +107,8 @@ public interface IMeshAnimator
     void SetSequence(string sequenceName, bool resetPosition = false);
 
     /// <summary>
-    /// Advances the animation by <paramref name="dt"/> seconds (scaled by <see cref="Speed"/>).
+    /// Advances the animation by <paramref name="dt"/> seconds (scaled by <see cref="Speed"/>) and notifies
+    /// <see cref="Handler"/> about the events and sequence ends passed on the way.
     /// </summary>
     void Update(float dt);
 

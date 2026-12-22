@@ -13,9 +13,18 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// 000 - 072  walk
 /// 072 - 120  strafe left
 /// fps 60        (optional: playback frame rate)
+///
+/// events:       (optional: the lines below are events)
+/// 000: footstep
+/// 036: footstep
 /// </code>
 /// Ranges are inclusive frame numbers; a name is the rest of the line and may contain spaces. Blank lines and
 /// comments (<c>#</c>, <c>//</c>) are ignored.
+/// <para>
+/// Events use the same frame numbers as the ranges and belong to every sequence that contains their frame. A frame
+/// where one sequence ends and another starts (072 above) counts only for the one that starts there. They are raised
+/// through <see cref="IMeshAnimator.IHandler.OnEvent"/>.
+/// </para>
 /// <para>
 /// .x files: frames are the key time units of the file, so the ranges always cut where the numbers say. The optional
 /// <c>fps</c> line sets how many of those frames play per second (the sequences are re-timed); without it the file's
@@ -27,15 +36,21 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 internal static partial class MeshAnimationsFile
 {
     private const string Extension = ".animations.txt";
+    private const string EventsHeader = "events:";
     private const double DefaultFramesPerSecond = 30;
 
     private sealed record Range(string Name, double Start, double End, int Line);
+
+    private sealed record FrameEvent(string Name, double Frame, int Line);
 
     [GeneratedRegex(@"^(?<start>\d+(?:\.\d+)?)\s*-\s*(?<end>\d+(?:\.\d+)?)\s+(?<name>\S.*?)\s*$")]
     private static partial Regex RangeLine();
 
     [GeneratedRegex(@"^fps\s*[:=]?\s*(?<fps>\d+(?:\.\d+)?)\s*$", RegexOptions.IgnoreCase)]
     private static partial Regex FpsLine();
+
+    [GeneratedRegex(@"^(?<frame>\d+(?:\.\d+)?)\s*:\s*(?<name>\S.*?)\s*$")]
+    private static partial Regex EventLine();
 
     /// <summary>
     /// Path of the sidecar file of a mesh: the mesh path with its extension replaced by ".animations.txt".
@@ -67,7 +82,7 @@ internal static partial class MeshAnimationsFile
             text = reader.ReadToEnd();
         }
 
-        var (ranges, fps) = Parse(text, path);
+        var (ranges, events, fps) = Parse(text, path);
 
         if (mesh.Animations.Count == 0)
             throw new InvalidDataException($"'{path}': the mesh has no animation to cut sequences from.");
@@ -79,13 +94,15 @@ internal static partial class MeshAnimationsFile
         var locateRate = keyRate ?? playbackRate;
         var timeScale = keyRate is { } k ? (float)(k / playbackRate) : 1f;
 
-        mesh.ReplaceAnimations(Split(mesh.Animations[0], ranges, locateRate, timeScale));
+        mesh.ReplaceAnimations(Split(mesh.Animations[0], ranges, events, locateRate, timeScale));
     }
 
-    private static (List<Range> Ranges, double? Fps) Parse(string text, string path)
+    private static (List<Range> Ranges, List<FrameEvent> Events, double? Fps) Parse(string text, string path)
     {
         var ranges = new List<Range>();
+        var events = new List<FrameEvent>();
         var names = new HashSet<string>(StringComparer.Ordinal);
+        var isEventsSection = false;
         double? fps = null;
 
         var lines = text.Split('\n');
@@ -103,6 +120,18 @@ internal static partial class MeshAnimationsFile
 
                 if (fps <= 0)
                     throw new InvalidDataException($"'{path}' line {i + 1}: fps must be positive.");
+                continue;
+            }
+
+            if (line.Equals(EventsHeader, StringComparison.OrdinalIgnoreCase))
+            {
+                isEventsSection = true;
+                continue;
+            }
+
+            if (isEventsSection)
+            {
+                events.Add(ParseEvent(line, path, i + 1));
                 continue;
             }
 
@@ -127,13 +156,52 @@ internal static partial class MeshAnimationsFile
         if (ranges.Count == 0)
             throw new InvalidDataException($"'{path}': no sequences defined.");
 
-        return (ranges, fps);
+        foreach (var frameEvent in events)
+        {
+            if (!ranges.Any(r => frameEvent.Frame >= r.Start && frameEvent.Frame <= r.End))
+                throw new InvalidDataException(
+                    $"'{path}' line {frameEvent.Line}: event '{frameEvent.Name}' at frame {frameEvent.Frame} is outside of all sequences.");
+        }
+
+        return (ranges, events, fps);
     }
 
-    private static MeshAnimation[] Split(MeshAnimation source, List<Range> ranges, double locateRate, float timeScale) =>
-        ranges.Select(r => new MeshAnimation(r.Name,
-                source.Channels.Select(c => Slice(c, (float)(r.Start / locateRate), (float)(r.End / locateRate), timeScale)).ToArray()))
-            .ToArray();
+    private static FrameEvent ParseEvent(string line, string path, int lineNumber)
+    {
+        var match = EventLine().Match(line);
+
+        if (!match.Success)
+            throw new InvalidDataException($"'{path}' line {lineNumber}: expected 'frame: event name', found '{line}'.");
+
+        var frame = double.Parse(match.Groups["frame"].Value, CultureInfo.InvariantCulture);
+        return new FrameEvent(match.Groups["name"].Value, frame, lineNumber);
+    }
+
+    private static MeshAnimation[] Split(MeshAnimation source, List<Range> ranges, List<FrameEvent> events, double locateRate, float timeScale) =>
+        ranges.Select(r =>
+        {
+            var from = (float)(r.Start / locateRate);
+            var to = (float)(r.End / locateRate);
+
+            return new MeshAnimation(r.Name,
+                source.Channels.Select(c => Slice(c, from, to, timeScale)).ToArray(),
+                events.Where(e => ContainsEvent(r, e, ranges))
+                    .Select(e => new MeshAnimationEvent(e.Name, ((float)(e.Frame / locateRate) - from) * timeScale)));
+        }).ToArray();
+
+    /// <summary>
+    /// True when the event belongs to the range. The end frame counts only when no other range starts there: with
+    /// ranges like 160-190 and 190-220 an event at 190 marks the start of the second one, not the end of the first.
+    /// </summary>
+    private static bool ContainsEvent(Range range, FrameEvent frameEvent, List<Range> ranges)
+    {
+        var frame = frameEvent.Frame;
+
+        if (frame == range.End && frame != range.Start)
+            return !ranges.Any(r => r.Start == frame);
+
+        return frame >= range.Start && frame <= range.End;
+    }
 
     /// <summary>
     /// Keys of <paramref name="channel"/> between <paramref name="from"/> and <paramref name="to"/> seconds, shifted to

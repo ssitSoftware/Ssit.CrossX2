@@ -157,8 +157,8 @@ to a hand). `DrawMesh(animator)` passes them to the render queue: skinned parts 
 and rigid parts follow their animated node through `RenderMesh`. Primitive renderer calls flush the render
 queue first, so they keep their place in the drawing order.
 
-Other members: `Sequences`, `CurrentSequence`, `Time`, `Duration`, `Speed` (negative plays backwards),
-`Loop` (false stops on the last frame and sets `IsFinished`) and `Handler` (`OnSequenceFinished`).
+Other members: `Sequences`, `CurrentSequence`, `Time` (set it to continue from a remembered position), `Duration`, `Speed` (negative plays backwards),
+`Loop` (false stops on the last frame and sets `IsFinished`) and `Handler` (`OnSequenceFinished`, `OnEvent`).
 The animator does not own the mesh, so keep the mesh handle alive while it is used.
 
 `.x` files provide the same data: frames become nodes, `SkinWeights` a skin (the four strongest influences per
@@ -174,6 +174,10 @@ Many exporters put all clips into one animation timeline (e.g. `Anim-1`). A side
 000 - 072  walk
 072 - 120  strafe left
 660 - 760  idle 1
+
+events:
+000: footstep
+036: footstep
 ```
 
 - One sequence per line: inclusive start and end frame, then the name (spaces allowed). Blank lines and `#` / `//` comments are ignored.
@@ -183,7 +187,12 @@ Many exporters put all clips into one animation timeline (e.g. `Anim-1`). A side
 - Frames are the key time units of a `.x` file, so ranges always cut where the numbers say. They play at the file's
   `AnimTicksPerSecond`, or, when it is missing, 30 fps for frame-numbered keys. An optional `fps 60` line sets the
   playback rate (the sequences are re-timed). glTF times are seconds: frame N is at N / fps seconds (30 by default).
-- Malformed lines, duplicate names or an end before the start fail the load with the file name and line number.
+- The optional `events:` section comes after the sequences, one `frame: event name` per line, with the same frame numbers
+  as the ranges. An event belongs to every sequence that contains its frame; a frame where one sequence ends and another
+  starts (072 above) counts only for the one that starts there. `IMeshAnimator.Update` raises
+  `IHandler.OnEvent(animator, eventName)` for every event the playback passes, also when it plays backwards or loops.
+- Malformed lines, duplicate names, an end before the start or an event outside of all sequences fail the load with the
+  file name and line number.
 
 Not supported yet: morph targets, more than four joints per glTF vertex (`JOINTS_1`/`WEIGHTS_1`).
 

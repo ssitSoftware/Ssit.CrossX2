@@ -21,6 +21,19 @@ public enum GameControllerButton
     DPadDown = 12,
     DPadLeft = 13,
     DPadRight = 14,
+
+    // Basic buttons are cast directly to SDL_GamepadButton, so their values have to match it.
+    // 15 is SDL's MISC1 (Share / Capture / Mic button), which isn't exposed here.
+
+    /// <summary>
+    /// Represents the primary back paddle under the right hand (e.g. Xbox Elite P1, DualSense Edge RB, Steam Controller R4).
+    /// </summary>
+    Paddle1 = 16,
+
+    /// <summary>
+    /// Represents the primary back paddle under the left hand (e.g. Xbox Elite P3, DualSense Edge LB, Steam Controller L4).
+    /// </summary>
+    Paddle2 = 17,
     BasicMax,
     
     /// <summary>

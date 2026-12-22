@@ -82,6 +82,8 @@ float ComputeShadow(float3 worldPosition, float3 geometricNormal, float2 pixel, 
 
     // Receiver plane: how the surface's own light depth changes across the map. Each filter tap compares against the
     // surface depth at its own offset, so wide filters on tilted surfaces don't shadow the surface itself.
+    // Taps compare with at most 1, the depth of an empty map: near the far end of the light's range the offset would
+    // otherwise go past it and draw a dark line on the receiver with no caster around.
     // The light projection is orthographic (w = 1), so world derivatives map linearly to (uv, depth) derivatives.
     float3 dx = mul(lights.shadowViewProjection, float4(dPdx, 0.0)).xyz * float3(0.5, -0.5, 1.0);
     float3 dy = mul(lights.shadowViewProjection, float4(dPdy, 0.0)).xyz * float3(0.5, -0.5, 1.0);
@@ -120,7 +122,7 @@ float ComputeShadow(float3 worldPosition, float3 geometricNormal, float2 pixel, 
             float2 offset = VogelDisk(i, BlockerSearchSamples, rotation) * searchRadius;
             float storedDepth = shadowDepthTex.SampleLevel(shadowDepthSamp, uv + offset, 0);
 
-            if (storedDepth < depth + dot(offset, depthGradient))
+            if (storedDepth < min(depth + dot(offset, depthGradient), 1.0))
             {
                 blockerDepth += storedDepth;
                 blockers += 1.0;
@@ -146,7 +148,7 @@ float ComputeShadow(float3 worldPosition, float3 geometricNormal, float2 pixel, 
     for (int j = 0; j < FilterSamples; j++)
     {
         float2 offset = VogelDisk(j, FilterSamples, rotation) * filterRadius;
-        lit += shadowTex.SampleCmpLevelZero(shadowSamp, uv + offset, depth + dot(offset, depthGradient));
+        lit += shadowTex.SampleCmpLevelZero(shadowSamp, uv + offset, min(depth + dot(offset, depthGradient), 1.0));
     }
 
     lit /= FilterSamples;

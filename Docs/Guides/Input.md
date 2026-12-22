@@ -85,6 +85,8 @@ if (controllers.IsConnected(0))
 
 Axes return values from -1 to 1 (triggers from 0 to 1). Besides physical buttons, `GameControllerButton` includes digital versions of analog inputs: `LeftStickUp`, `LeftStickDown`, `LeftStickLeft`, `LeftStickRight`, the same for the right stick, plus `LeftTrigger` and `RightTrigger`. These make menu navigation with a stick work like a d-pad.
 
+`Paddle1` and `Paddle2` are the primary back paddles under the right and left hand (Xbox Elite P1 and P3, DualSense Edge RB and LB). They are always up on controllers without paddles, so use them as an alternative binding, for example `MapButton("Jump", GameControllerButton.A, alt: GameControllerButton.Paddle1)`.
+
 `GameControllerAxis` also contains `DPadX` and `DPadY` for treating the d-pad as an axis.
 
 ### Face Button Layout

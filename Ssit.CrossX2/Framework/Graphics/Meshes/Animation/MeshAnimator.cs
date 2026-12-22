@@ -29,11 +29,30 @@ internal sealed class MeshAnimator : IMeshAnimator
     private float _blendLength;
     private bool _poseDirty = true;
 
+    // The sequence has just (re)started at _time: events exactly at _time were not raised yet.
+    private bool _isAtStart;
+
+    // Changes whenever SetSequence or Time changes the position, to notice handlers that do it during an update.
+    private int _positionVersion;
+
     public Mesh Mesh { get; }
     public IReadOnlyList<ITexture> Textures { get; }
     public IReadOnlyList<string> Sequences { get; }
     public string CurrentSequence => _current?.Name ?? string.Empty;
-    public float Time => _time;
+
+    public float Time
+    {
+        get => _time;
+        set
+        {
+            _time = Math.Clamp(value, 0f, Duration);
+            _isAtStart = false;
+            _positionVersion++;
+            IsFinished = false;
+            _poseDirty = true;
+        }
+    }
+
     public float Duration => _current?.Duration ?? 0f;
     public float Speed { get; set; } = 1f;
     public bool Loop { get; set; } = true;
@@ -130,20 +149,14 @@ internal sealed class MeshAnimator : IMeshAnimator
         {
             StartBlend();
             _current = null;
-            _time = 0f;
-            IsFinished = false;
-            _poseDirty = true;
+            ResetPosition();
             return;
         }
 
         if (_current?.Name == sequenceName)
         {
             if (resetPosition)
-            {
-                _time = StartTime(_current);
-                IsFinished = false;
-                _poseDirty = true;
-            }
+                ResetPosition();
 
             return;
         }
@@ -154,9 +167,7 @@ internal sealed class MeshAnimator : IMeshAnimator
         StartBlend();
 
         _current = animation;
-        _time = StartTime(animation);
-        IsFinished = false;
-        _poseDirty = true;
+        ResetPosition();
     }
 
     public void Update(float dt)
@@ -173,39 +184,87 @@ internal sealed class MeshAnimator : IMeshAnimator
         if (_current is null || IsFinished)
             return;
 
-        _poseDirty = true;
-
         var duration = _current.Duration;
         if (duration <= 0f)
         {
-            _time = 0f;
+            MoveTo(0f, false);
             return;
         }
 
-        _time += dt * Speed;
+        var delta = dt * Speed;
+        var backwards = delta < 0f || (delta == 0f && Speed < 0f);
+        var target = _time + delta;
 
-        if (_time < duration && _time >= 0f)
-            return;
-
-        var sequence = _current.Name;
-
-        if (!Loop)
+        // Every pass through the end of the sequence; a long update may loop more than once.
+        while (backwards ? target < 0f : target >= duration)
         {
-            _time = Math.Clamp(_time, 0f, duration);
-            IsFinished = true;
-            Handler?.OnSequenceFinished(this, sequence);
-            return;
+            if (!MoveTo(backwards ? 0f : duration, backwards))
+                return;
+
+            var version = _positionVersion;
+            var isLooping = Loop;
+
+            IsFinished = !isLooping;
+            Handler?.OnSequenceFinished(this, _current.Name);
+
+            // The handler switched, restarted, moved or cleared the sequence: the new position is already set.
+            if (!isLooping || version != _positionVersion)
+                return;
+
+            _time = backwards ? duration : 0f;
+            _isAtStart = true;
+            target += backwards ? duration : -duration;
         }
 
-        Handler?.OnSequenceFinished(this, sequence);
+        MoveTo(target, backwards);
+    }
 
-        // The handler switched (or cleared) the sequence: SetSequence already set the new position.
-        if (_current?.Name != sequence)
-            return;
+    /// <summary>
+    /// Moves to <paramref name="time"/> within the current sequence and raises the events passed on the way: the ones
+    /// after the old position up to and including the new one, plus the ones exactly at the old position when the
+    /// sequence has just started there.
+    /// </summary>
+    /// <returns>False when the handler changed the sequence or its position, so the update must not go on.</returns>
+    private bool MoveTo(float time, bool backwards)
+    {
+        var from = _time;
+        var includeFrom = _isAtStart;
 
-        _time %= duration;
-        if (_time < 0f)
-            _time += duration;
+        _time = time;
+        _isAtStart = false;
+        _poseDirty = true;
+
+        var version = _positionVersion;
+        var events = _current.Events;
+
+        for (var i = 0; i < events.Count; i++)
+        {
+            var @event = events[backwards ? events.Count - 1 - i : i];
+
+            var isPassed = backwards
+                ? @event.Time < from && @event.Time >= time
+                : @event.Time > from && @event.Time <= time;
+
+            if (!isPassed && !(includeFrom && @event.Time == from))
+                continue;
+
+            Handler?.OnEvent(this, @event.Name);
+
+            if (version != _positionVersion)
+                return false;
+        }
+
+        return true;
+    }
+
+    // Puts the current sequence at its start, so its first events are raised by the next update.
+    private void ResetPosition()
+    {
+        _time = _current is null ? 0f : StartTime(_current);
+        _isAtStart = true;
+        _positionVersion++;
+        IsFinished = false;
+        _poseDirty = true;
     }
 
     public ReadOnlySpan<Matrix4x4> GetSkinMatrices(int skinIndex)
