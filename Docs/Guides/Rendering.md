@@ -107,6 +107,21 @@ Highlights are seen from the camera set with `Set3DRendering` and are blocked by
 Textures without a specular map have no highlights, so existing content looks the same. Specular maps are loaded
 without alpha premultiplication.
 
+## Alpha cutoff
+
+`StateManager.SetAlphaCutoff` turns on the alpha test for 3D geometry: pixels with alpha (texture * vertex color) below
+the cutoff are not drawn at all. Without it, fully transparent pixels still write depth, so they hide what is drawn
+behind them later, and geometry casts a shadow of its whole triangles. Pixels above the cutoff are blended as usual.
+
+```csharp
+renderer.StateManager.SaveState();
+renderer.StateManager.SetAlphaCutoff(0.5f);   // 0 (default) is off
+renderer.PrimitiveRenderer.RenderMesh(fence, fenceTexture);
+renderer.StateManager.RestoreState();
+```
+
+`DrawMesh` sets it for mesh parts that need it (`MeshPart.AlphaCutoff`, from glTF materials with alpha mode `MASK`).
+
 ## Shadows
 
 3D geometry can cast and receive shadows from the first directional `GlobalLight` (one with a non-zero direction).

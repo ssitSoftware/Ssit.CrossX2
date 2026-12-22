@@ -78,6 +78,13 @@ The format is detected from the file content. Mesh loading creates one `IMeshObj
 (per material of a `.x` mesh). Node transforms are kept per `MeshPart`, and `Mesh.Bounds` gives the
 model-space bounding box. `.x` files are converted from left-handed to the engine's right-handed space.
 
+Every `MeshPart` is a separate draw call, so in glTF files without animations, rigid primitives that use the same
+texture are merged into one part (with `NodeIndex` -1 and the node transforms applied to its vertices). Skinned primitives
+and meshes used by several nodes keep their own parts.
+
+glTF materials with alpha mode `MASK` (leaves, grass, fences) set `MeshPart.AlphaCutoff`: `DrawMesh` doesn't draw their
+pixels below the cutoff, and they cast no shadow there. Such parts are drawn after the solid ones.
+
 Mesh objects are built from `VertexPcntt` vertices (position, color, normal, tangent, texture coordinates).
 glTF `TANGENT` attributes are used when present; otherwise (and always for `.x`) tangents are calculated by
 `MeshTangents.Generate`, which splits vertices on mirrored UV seams so every triangle gets a consistent tangent frame.

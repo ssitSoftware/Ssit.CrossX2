@@ -15,4 +15,6 @@ internal struct RenderState()
     public RgbaColor TintColor = RgbaColor.White;
     public bool Render3D = false;
     public ShadowMode ShadowMode = ShadowMode.None;
+    // Alpha test of 3D geometry; 0 is off.
+    public float AlphaCutoff = 0f;
 }

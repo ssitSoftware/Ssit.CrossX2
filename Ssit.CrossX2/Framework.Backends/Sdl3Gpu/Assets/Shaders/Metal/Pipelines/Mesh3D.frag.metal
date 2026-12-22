@@ -37,6 +37,7 @@ struct LightingUniforms
     float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
     float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
     float4 cameraPosition;            // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic camera)
+    float4 alphaTest;                 // x = alpha cutoff (0 = off), yzw unused
 };
 
 constant float goldenAngle = 2.39996323;
@@ -312,6 +313,12 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
     // Derivatives for the shadow filter's receiver plane, outside flow control.
     float3 dPdx = dfdx(in.worldPosition);
     float3 dPdy = dfdy(in.worldPosition);
+
+    // Alpha test, after everything that needs derivatives. Discarded pixels don't write depth either.
+    if (texColor.a < lights.alphaTest.x)
+    {
+        discard_fragment();
+    }
 
     bool shadowsOn = lights.shadowParams.x > 0.5;
     float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal), in.position.xy, dPdx, dPdy,

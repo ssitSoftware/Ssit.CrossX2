@@ -32,6 +32,7 @@ public static class MeshRenderingExtensions
             renderer.StateManager.SaveState();
             // Transform() pre-multiplies, so the part transform is applied first, then the current world matrix.
             renderer.StateManager.Transform(part.Transform);
+            SetAlphaCutoff(renderer, part);
             renderer.PrimitiveRenderer.RenderMesh(part.MeshObject, GetTexture(mesh, part, textures));
             renderer.StateManager.RestoreState();
         }
@@ -75,7 +76,10 @@ public static class MeshRenderingExtensions
             if (part.IsSkinned)
             {
                 // Joint matrices already place the part in model space; the part (node) transform does not apply.
+                renderer.StateManager.SaveState();
+                SetAlphaCutoff(renderer, part);
                 renderer.PrimitiveRenderer.RenderSkinnedMesh(part.MeshObject, animator.GetSkinMatrices(part.SkinIndex), texture);
+                renderer.StateManager.RestoreState();
                 continue;
             }
 
@@ -83,6 +87,7 @@ public static class MeshRenderingExtensions
 
             renderer.StateManager.SaveState();
             renderer.StateManager.Transform(transform);
+            SetAlphaCutoff(renderer, part);
             renderer.PrimitiveRenderer.RenderMesh(part.MeshObject, texture);
             renderer.StateManager.RestoreState();
         }
@@ -98,6 +103,12 @@ public static class MeshRenderingExtensions
         renderer.StateManager.Transform(world);
         renderer.DrawMesh(animator);
         renderer.StateManager.RestoreState();
+    }
+
+    private static void SetAlphaCutoff(IRenderer renderer, MeshPart part)
+    {
+        if (part.AlphaCutoff > 0f)
+            renderer.StateManager.SetAlphaCutoff(part.AlphaCutoff);
     }
 
     private static ITexture GetTexture(Mesh mesh, MeshPart part, IReadOnlyList<ITexture> textures)

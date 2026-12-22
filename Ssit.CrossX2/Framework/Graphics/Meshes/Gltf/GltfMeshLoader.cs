@@ -17,13 +17,17 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 /// POSITION, NORMAL (flat normals are generated when missing), TANGENT (calculated with <see cref="MeshTangents"/> when
 /// missing), TEXCOORD_n, COLOR_0, float and quantized (normalized or integer) attributes, base color factor (baked into
 /// vertex colors), base color texture, emissive texture (used as the glow map) and normal texture (the normal map,
-/// sampled with the base color UV set, scale ignored) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
+/// sampled with the base color UV set, scale ignored), alpha cutoff of MASK materials (<see cref="MeshPart.AlphaCutoff"/>) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
 /// (GLB buffer views, data URIs) are loaded, images referenced by file URI become external slots (path only), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
 /// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
 /// <para>
+/// In files without animations, rigid primitives that use the same texture slot and alpha cutoff are merged into one part: every part is a
+/// separate draw call, and exported foliage or props often have hundreds of tiny nodes. See <see cref="CreateParts"/>.
+/// </para>
+/// <para>
 /// Not supported yet: morph targets (and their weight animations), JOINTS_1/WEIGHTS_1 (more than 4 joints per vertex),
-/// sparse accessors, point/line primitives, texture transforms, double-sided and alpha-mode material flags,
+/// sparse accessors, point/line primitives, texture transforms, double-sided materials,
 /// Draco/meshopt compressed geometry.
 /// </para>
 /// </summary>
@@ -58,16 +62,32 @@ internal sealed class GltfMeshLoader
 
     private readonly List<IMeshObject> _createdMeshObjects = new();
     private readonly List<ITexture> _createdTextures = new();
+    private readonly List<PrimitivePlacement> _placements = new();
     private readonly List<MeshPart> _parts = new();
 
     private Vector3 _boundsMin = new(float.MaxValue);
     private Vector3 _boundsMax = new(float.MinValue);
 
     /// <param name="MaxJointIndex">Largest JOINTS_0 index of a weighted joint, or -1 when the primitive has no skinning data.</param>
-    private sealed record PrimitiveData(string Name, IMeshObject MeshObject, int TextureIndex, Vector3[] Positions, int MaxJointIndex)
+    private sealed record PrimitiveData(string Name, VertexPcntt[] Vertices, uint[] Indices, VertexSkin[] Skin, int TextureIndex, float AlphaCutoff, Vector3[] Positions, int MaxJointIndex)
     {
         public bool IsSkinned => MaxJointIndex >= 0;
+
+        /// <summary>
+        /// GPU geometry, created when the first part needs it (merged primitives don't need their own).
+        /// </summary>
+        public IMeshObject MeshObject { get; set; }
+
+        /// <summary>
+        /// Number of nodes that place this primitive.
+        /// </summary>
+        public int UseCount { get; set; }
     }
+
+    /// <summary>
+    /// Primitive placed by a node; becomes a <see cref="MeshPart"/> of its own or a piece of a merged one.
+    /// </summary>
+    private sealed record PrimitivePlacement(string Name, PrimitiveData Primitive, Matrix4x4 Transform, int NodeIndex, int SkinIndex);
 
     private MeshSkin[] _skins = [];
 
@@ -151,6 +171,9 @@ internal sealed class GltfMeshLoader
 
             var animations = ReadAnimations(nodes.Length);
 
+            // Animated nodes move their parts separately, so the parts have to stay separate.
+            CreateParts(mergeStatic: animations.Length == 0);
+
             var bounds = _parts.Count > 0 ? new MeshBounds(_boundsMin, _boundsMax) : default;
             return new Mesh(_parts, _createdMeshObjects, new MeshTextureDescriptor(_textureSlots), bounds, nodes, _skins, animations);
         }
@@ -212,7 +235,8 @@ internal sealed class GltfMeshLoader
                     throw new InvalidDataException(
                         $"glTF: node {nodeIndex} uses joint {primitive.MaxJointIndex}, its skin has {_skins[partSkin].Joints.Count} joints.");
 
-                _parts.Add(new MeshPart((string)node["name"] ?? primitive.Name, primitive.MeshObject, primitive.TextureIndex, transform, nodeIndex, partSkin));
+                primitive.UseCount++;
+                _placements.Add(new PrimitivePlacement((string)node["name"] ?? primitive.Name, primitive, transform, nodeIndex, partSkin));
                 ExtendBounds(primitive.Positions, transform);
             }
         }
@@ -224,6 +248,100 @@ internal sealed class GltfMeshLoader
                 AddNode((int)child, transform, depth + 1);
             }
         }
+    }
+
+    /// <summary>
+    /// Creates the parts from the placed primitives. With <paramref name="mergeStatic"/>, rigid primitives with the same
+    /// texture slot and alpha cutoff become one part, with the node transforms applied to its vertices. Primitives placed
+    /// by several nodes are not merged: their parts keep sharing one mesh object.
+    /// Parts with an alpha cutoff go last: their soft edges are blended over what is already drawn.
+    /// </summary>
+    private void CreateParts(bool mergeStatic)
+    {
+        var groups = mergeStatic
+            ? _placements.Where(CanMerge).GroupBy(p => (p.Primitive.TextureIndex, p.Primitive.AlphaCutoff)).Where(g => g.Count() > 1).ToDictionary(g => g.Key, g => g.ToArray())
+            : [];
+
+        foreach (var placement in _placements.OrderBy(p => p.Primitive.AlphaCutoff > 0f))
+        {
+            var primitive = placement.Primitive;
+
+            if (groups.TryGetValue((primitive.TextureIndex, primitive.AlphaCutoff), out var group) && CanMerge(placement))
+            {
+                // The merged part takes the place of its first primitive in the drawing order.
+                if (ReferenceEquals(placement, group[0]))
+                    _parts.Add(new MeshPart(placement.Name, MergePlacements(group), primitive.TextureIndex, Matrix4x4.Identity, AlphaCutoff: primitive.AlphaCutoff));
+
+                continue;
+            }
+
+            primitive.MeshObject ??= CreateMeshObject(primitive.Vertices, primitive.Indices, primitive.Skin);
+            _parts.Add(new MeshPart(placement.Name, primitive.MeshObject, primitive.TextureIndex, placement.Transform, placement.NodeIndex, placement.SkinIndex, primitive.AlphaCutoff));
+        }
+    }
+
+    // Normals can't be transformed by a matrix without an inverse (e.g. zero scale), such a primitive stays separate.
+    private static bool CanMerge(PrimitivePlacement placement)
+        => placement.SkinIndex < 0 && placement.Primitive.UseCount == 1 && Matrix4x4.Invert(placement.Transform, out _);
+
+    private IMeshObject MergePlacements(PrimitivePlacement[] placements)
+    {
+        var vertices = new VertexPcntt[placements.Sum(p => p.Primitive.Vertices.Length)];
+        var indices = new uint[placements.Sum(p => p.Primitive.Indices.Length)];
+        var vertexStart = 0;
+        var indexStart = 0;
+
+        foreach (var (_, primitive, transform, _, _) in placements)
+        {
+            Matrix4x4.Invert(transform, out var inverse);
+            var normalMatrix = Matrix4x4.Transpose(inverse);
+
+            // A mirroring transform flips the handedness of the tangent frame and the winding of the triangles.
+            var mirrored = transform.GetDeterminant() < 0f;
+
+            for (var i = 0; i < primitive.Vertices.Length; i++)
+            {
+                var vertex = primitive.Vertices[i];
+                var tangent = new Vector3(vertex.Tangent.X, vertex.Tangent.Y, vertex.Tangent.Z);
+
+                vertex.Position = Vector3.Transform(vertex.Position, transform);
+                vertex.Normal = NormalizeOr(Vector3.TransformNormal(vertex.Normal, normalMatrix), Vector3.UnitY);
+                vertex.Tangent = new Vector4(NormalizeOr(Vector3.TransformNormal(tangent, transform), Vector3.UnitX), mirrored ? -vertex.Tangent.W : vertex.Tangent.W);
+
+                vertices[vertexStart + i] = vertex;
+            }
+
+            for (var i = 0; i < primitive.Indices.Length; i += 3)
+            {
+                indices[indexStart + i] = (uint)vertexStart + primitive.Indices[i];
+                indices[indexStart + i + 1] = (uint)vertexStart + primitive.Indices[mirrored ? i + 2 : i + 1];
+                indices[indexStart + i + 2] = (uint)vertexStart + primitive.Indices[mirrored ? i + 1 : i + 2];
+            }
+
+            vertexStart += primitive.Vertices.Length;
+            indexStart += primitive.Indices.Length;
+        }
+
+        return CreateMeshObject(vertices, indices, null);
+    }
+
+    private static Vector3 NormalizeOr(Vector3 v, Vector3 fallback)
+    {
+        var length = v.Length();
+        return length > 0f && float.IsFinite(length) ? v / length : fallback;
+    }
+
+    private IMeshObject CreateMeshObject(VertexPcntt[] vertices, uint[] indices, VertexSkin[] skin)
+    {
+        var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
+        {
+            Vertices = vertices,
+            Indices = indices,
+            Skin = skin
+        });
+        _createdMeshObjects.Add(meshObject);
+
+        return meshObject;
     }
 
     private static Matrix4x4 GetLocalTransform(JObject node)
@@ -435,7 +553,7 @@ internal sealed class GltfMeshLoader
 
     private List<PrimitiveData> GetMeshPrimitives(int meshIndex)
     {
-        // Meshes used by several nodes share their GPU objects.
+        // Meshes used by several nodes share their primitives and GPU objects.
         if (_meshPrimitives.TryGetValue(meshIndex, out var cached))
             return cached;
 
@@ -553,17 +671,9 @@ internal sealed class GltfMeshLoader
             skin = skin is not null ? generated.Remap(skin) : null;
         }
 
-        var meshObject = _container.IoCConstruct<IMeshObject>(new CreateMeshObjectParameters
-        {
-            Vertices = tangentVertices,
-            Indices = indices,
-            Skin = skin
-        });
-        _createdMeshObjects.Add(meshObject);
-
         var textureIndex = materialIndex is { } index2 ? GetMaterialTexture(index2) : -1;
 
-        return new PrimitiveData(meshName, meshObject, textureIndex, positions, maxJointIndex);
+        return new PrimitiveData(meshName, tangentVertices, indices, skin, textureIndex, GetAlphaCutoff(material), positions, maxJointIndex);
     }
 
     private VertexSkin[] ReadSkin(int jointsAccessor, int weightsAccessor, out int maxJointIndex)
@@ -710,6 +820,12 @@ internal sealed class GltfMeshLoader
 
         return Vector4.One;
     }
+
+    /// <summary>
+    /// Alpha cutoff of a material with alpha mode MASK (0.5 when it isn't given), 0 for the other modes.
+    /// </summary>
+    private static float GetAlphaCutoff(JObject material)
+        => (string)material?["alphaMode"] == "MASK" ? Math.Clamp((float?)material["alphaCutoff"] ?? 0.5f, 0f, 1f) : 0f;
 
     /// <summary>
     /// Texture slot of a material, created on first use; -1 when the material has no texture.

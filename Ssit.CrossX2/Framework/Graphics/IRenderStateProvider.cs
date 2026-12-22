@@ -51,6 +51,10 @@ public interface IRenderStateProvider
     /// </summary>
     ShadowMode ShadowMode { get; }
     /// <summary>
+    /// Smallest alpha of 3D geometry pixels that are drawn, 0 when the alpha test is off (see <see cref="IStateManager.SetAlphaCutoff"/>).
+    /// </summary>
+    float AlphaCutoff { get; }
+    /// <summary>
     /// True when 3D geometry drawn with the current state casts or receives shadows.
     /// </summary>
     bool ShadowsEnabled => ShadowMode != ShadowMode.None;

@@ -46,6 +46,7 @@ struct LightingUniforms
     float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
     float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
     float4 cameraPosition;            // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic camera)
+    float4 alphaTest;                 // x = alpha cutoff (0 = off), yzw unused
 };
 
 // SDL GPU binding model: fragment uniform buffers live in space3.
@@ -329,6 +330,12 @@ float4 fragmentMain(VertexOut input) : SV_Target0
     // Derivatives for the shadow filter's receiver plane, outside flow control.
     float3 dPdx = ddx(input.worldPosition);
     float3 dPdy = ddy(input.worldPosition);
+
+    // Alpha test, after everything that needs derivatives. Discarded pixels don't write depth either.
+    if (texColor.a < lights.alphaTest.x)
+    {
+        discard;
+    }
 
     float3 toCamera = lights.cameraPosition.w > 0.5
         ? normalize(lights.cameraPosition.xyz - input.worldPosition)

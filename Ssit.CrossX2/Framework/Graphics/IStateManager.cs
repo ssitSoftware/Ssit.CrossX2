@@ -80,6 +80,14 @@ public interface IStateManager
     /// <param name="mode">Shadow participation of the geometry drawn with the current state.</param>
     void SetShadowMode(ShadowMode mode);
     /// <summary>
+    /// Sets the alpha test of 3D geometry drawn from now on: pixels with alpha (texture * vertex color) below the cutoff
+    /// are not drawn at all - they neither hide what is behind them nor cast shadows. Use it for leaves, grass, fences and
+    /// other textures with holes. 0 (default) turns it off. 2D drawing ignores it.
+    /// </summary>
+    /// <param name="cutoff">Smallest alpha that is drawn, 0 to 1.</param>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="cutoff"/> is out of range.</exception>
+    void SetAlphaCutoff(float cutoff);
+    /// <summary>
     /// Starts a shadow pass for the current 3D camera: until <see cref="EndShadowPass"/>, only 3D triangles with
     /// <see cref="ShadowMode.Cast"/> are drawn, as depth seen from the shadow-casting light, into the shadow map.
     /// Everything else (clears, 2D drawing, non-casting geometry) is ignored. Draw the 3D scene once inside the pass and

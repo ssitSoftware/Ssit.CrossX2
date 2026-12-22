@@ -20,7 +20,11 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// Skin in <see cref="Mesh.Skins"/> that deforms this part, or -1 for a rigid part. Skinned parts are placed
 /// by their joints only (glTF ignores the transform of a skinned mesh node).
 /// </param>
-public sealed record MeshPart(string Name, IMeshObject MeshObject, int TextureIndex, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1)
+/// <param name="AlphaCutoff">
+/// Alpha test of the part's material, set with <see cref="IStateManager.SetAlphaCutoff"/> when the part is drawn;
+/// 0 keeps the current one.
+/// </param>
+public sealed record MeshPart(string Name, IMeshObject MeshObject, int TextureIndex, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1, float AlphaCutoff = 0f)
 {
     /// <summary>
     /// True when the part uses a texture.

@@ -47,11 +47,12 @@ public class StateManager : IStateManager
         var render3D = _state.Render3D;
         var viewProjection = _state.ViewProjection;
         var shadowMode = _state.ShadowMode;
+        var alphaCutoff = _state.AlphaCutoff;
         
         _state = _savedStates.Pop();
         
         if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection
-            || _state.ShadowMode != shadowMode || _state.Viewport != viewport || _state.TextureFilter != textureFilter)
+            || _state.ShadowMode != shadowMode || _state.AlphaCutoff != alphaCutoff || _state.Viewport != viewport || _state.TextureFilter != textureFilter)
         {
             OnStateUpdated();
         }
@@ -129,6 +130,17 @@ public class StateManager : IStateManager
         if (_state.ShadowMode == mode) return;
 
         _state.ShadowMode = mode;
+        OnStateUpdated();
+    }
+
+    public void SetAlphaCutoff(float cutoff)
+    {
+        if (!(cutoff >= 0f && cutoff <= 1f))
+            throw new ArgumentOutOfRangeException(nameof(cutoff), cutoff, "Alpha cutoff must be in range 0 to 1.");
+
+        if (_state.AlphaCutoff == cutoff) return;
+
+        _state.AlphaCutoff = cutoff;
         OnStateUpdated();
     }
 
