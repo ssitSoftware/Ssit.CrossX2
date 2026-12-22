@@ -14,8 +14,8 @@
     xmlns:controls1="clr-namespace:Ssit.CrossX2.Editor.Controls"
     xmlns:tools="clr-namespace:Ssit.CrossX2.Editor.Tools"
     xmlns:helpers="clr-namespace:Ssit.CrossX2.Editor.Helpers"
-    xmlns:map="clr-namespace:Ssit.CrossX2.Framework.Games.Map;assembly=Ssit.CrossX2.Games"
-    xmlns:template="clr-namespace:Ssit.CrossX2.Framework.Games.Template;assembly=Ssit.CrossX2.Games">
+    xmlns:map="clr-namespace:Ssit.CrossX2.Framework.Games2D.Map;assembly=Ssit.CrossX2.Games2D"
+    xmlns:template="clr-namespace:Ssit.CrossX2.Framework.Games2D.Template;assembly=Ssit.CrossX2.Games2D">
 
     <Grid RowDefinitions="Auto, *, Auto">
 

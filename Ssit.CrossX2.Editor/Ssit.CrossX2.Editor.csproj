@@ -27,7 +27,7 @@
     </ItemGroup>
 
     <ItemGroup>
-      <ProjectReference Include="..\Ssit.CrossX2.Games\Ssit.CrossX2.Games.csproj" />
+      <ProjectReference Include="..\Ssit.CrossX2.Games2D\Ssit.CrossX2.Games2D.csproj" />
       <ProjectReference Include="..\Ssit.CrossX2\Ssit.CrossX2.csproj" />
     </ItemGroup>
 </Project>

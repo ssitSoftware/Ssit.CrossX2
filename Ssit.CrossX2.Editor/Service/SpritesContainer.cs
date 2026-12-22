@@ -5,7 +5,8 @@ using SkiaSharp;
 using Ssit.CrossX2.Editor.Helpers;
 using Ssit.CrossX2.Framework;
 using Ssit.CrossX2.Framework.Games;
-using Ssit.CrossX2.Framework.Games.Template;
+using Ssit.CrossX2.Framework.Games2D;
+using Ssit.CrossX2.Framework.Games2D.Template;
 using Ssit.CrossX2.Framework.Graphics.Sprites;
 using Ssit.CrossX2.Framework.Graphics.Sprites.Json;
 

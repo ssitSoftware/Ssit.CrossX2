@@ -2,6 +2,7 @@
 using System.Linq;
 using SkiaSharp;
 using Ssit.CrossX2.Framework.Games;
+using Ssit.CrossX2.Framework.Games2D;
 
 namespace Ssit.CrossX2.Editor.Helpers
 {

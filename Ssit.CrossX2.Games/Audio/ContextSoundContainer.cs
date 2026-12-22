@@ -1,6 +1,5 @@
 using Ssit.CrossX2.Framework.Audio;
 using Ssit.CrossX2.Framework.Content;
-using Ssit.CrossX2.Framework.Games.Physics;
 
 namespace Ssit.CrossX2.Framework.Games.Audio;
 
@@ -98,10 +97,13 @@ public class ContextSoundContainer(IContentManager contentManager,  ContextSound
         instance.Item1.Stop();
     }
 
-    public void Play(string name, IMaterial material = null, float volume = 1, float pitch = 1, bool dontStop = false)
+    /// <summary>
+    /// Plays the sound registered for the <paramref name="material"/> (index, -1 - none) or, if there is none,
+    /// the one registered without a material.
+    /// </summary>
+    public void Play(string name, int material = -1, float volume = 1, float pitch = 1, bool dontStop = false)
     {
-        var materialIndex = material?.Index ?? -1;
-        if (!_instances.TryGetValue((name, materialIndex), out var instance))
+        if (!_instances.TryGetValue((name, material), out var instance))
         {
             if (!_instances.TryGetValue((name, -1), out instance))
             {

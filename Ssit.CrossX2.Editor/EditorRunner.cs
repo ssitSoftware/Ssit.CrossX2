@@ -1,6 +1,6 @@
 using System.Reflection;
 using Avalonia;
-using Ssit.CrossX2.Framework.Games.Template;
+using Ssit.CrossX2.Framework.Games2D.Template;
 
 namespace Ssit.CrossX2.Editor;
 

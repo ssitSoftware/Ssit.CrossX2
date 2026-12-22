@@ -13,8 +13,8 @@ using Ssit.CrossX2.Editor.Models;
 using Ssit.CrossX2.Editor.Service;
 using Ssit.CrossX2.Editor.Tools;
 using Ssit.CrossX2.Framework.Commands;
-using Ssit.CrossX2.Framework.Games.Map;
-using Ssit.CrossX2.Framework.Games.Template;
+using Ssit.CrossX2.Framework.Games2D.Map;
+using Ssit.CrossX2.Framework.Games2D.Template;
 
 namespace Ssit.CrossX2.Editor.ViewModels
 {

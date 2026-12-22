@@ -5,7 +5,7 @@ using System.Numerics;
 using Avalonia.Media.Imaging;
 using SkiaSharp;
 using Ssit.CrossX2.Editor.Service;
-using Ssit.CrossX2.Framework.Games.Template;
+using Ssit.CrossX2.Framework.Games2D.Template;
 using Ssit.CrossX2.Framework.Graphics.Sprites;
 
 namespace Ssit.CrossX2.Editor.Helpers;

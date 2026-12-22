@@ -15,7 +15,6 @@ public static class ServiceRegistrar
     {
         builder
             .WithHandlersMapping(m => m
-                .AddMapping<GameView, GameViewHandler>()
                 .AddMapping<BossHealthView, BossHealthViewHandler>()
                 .AddMapping<PointMeterView, PointMeterViewHandler>()
                 .AddMapping<CoinMeterView, CoinMeterViewHandler>());

@@ -4,8 +4,8 @@ using System.Reflection;
 using System.Threading.Tasks;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.Input;
-using Ssit.CrossX2.Framework.Games.Editor;
-using Ssit.CrossX2.Framework.Games.Map;
+using Ssit.CrossX2.Framework.Games2D.Editor;
+using Ssit.CrossX2.Framework.Games2D.Map;
 
 namespace Ssit.CrossX2.Editor.Models.Parameters;
 

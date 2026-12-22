@@ -4,7 +4,7 @@ using Avalonia.Input;
 using SkiaSharp;
 using Ssit.CrossX2.Editor.Input;
 using Ssit.CrossX2.Editor.Service;
-using Ssit.CrossX2.Framework.Games.Map;
+using Ssit.CrossX2.Framework.Games2D.Map;
 
 namespace Ssit.CrossX2.Editor.Tools
 {

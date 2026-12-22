@@ -4,7 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using Newtonsoft.Json;
-using Ssit.CrossX2.Framework.Games.Template;
+using Ssit.CrossX2.Framework.Games2D.Template;
 
 namespace Ssit.CrossX2.Editor.Models;
 

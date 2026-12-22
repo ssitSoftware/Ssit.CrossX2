@@ -4,7 +4,7 @@ using SkiaSharp;
 using Ssit.CrossX2.Editor.Helpers;
 using Ssit.CrossX2.Editor.ViewModels;
 using Ssit.CrossX2.Framework;
-using Ssit.CrossX2.Framework.Games.Map;
+using Ssit.CrossX2.Framework.Games2D.Map;
 
 namespace Ssit.CrossX2.Editor.Service;
 

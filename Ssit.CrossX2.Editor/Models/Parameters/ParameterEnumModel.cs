@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using Ssit.CrossX2.Editor.Helpers;
-using Ssit.CrossX2.Framework.Games.Editor;
+using Ssit.CrossX2.Framework.Games2D.Editor;
 
 namespace Ssit.CrossX2.Editor.Models.Parameters;
 

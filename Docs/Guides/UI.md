@@ -51,7 +51,7 @@ Builder methods:
 | `WithUiAppInitialization` | Runs after the UI container is built and before the first navigation. |
 | `WithFirstNavigation<TViewModel>` | The first page to show. |
 
-Extensions can bundle these calls. For example, the games module provides `builder.WithXxGames()`, which registers its services and the `GameView` handler.
+Extensions can bundle these calls. For example, the games module provides `builder.WithXxGames()`, which registers the HUD view handlers, and the 2D games module provides `builder.WithXxGames2D()`, which registers the `GameView` handler.
 
 ### UI Sounds
 

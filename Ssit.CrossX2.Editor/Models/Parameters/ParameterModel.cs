@@ -1,7 +1,7 @@
 using System.Reflection;
 using System.Windows.Input;
 using CommunityToolkit.Mvvm.Input;
-using Ssit.CrossX2.Framework.Games.Editor;
+using Ssit.CrossX2.Framework.Games2D.Editor;
 using Ssit.CrossX2.Framework.Utils;
 
 namespace Ssit.CrossX2.Editor.Models.Parameters;

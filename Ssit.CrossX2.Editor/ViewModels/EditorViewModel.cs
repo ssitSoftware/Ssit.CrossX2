@@ -14,9 +14,9 @@ using Ssit.CrossX2.Editor.Models;
 using Ssit.CrossX2.Editor.Service;
 using Ssit.CrossX2.Editor.Tools;
 using Ssit.CrossX2.Framework;
-using Ssit.CrossX2.Framework.Games.Editor;
-using Ssit.CrossX2.Framework.Games.Map;
-using Ssit.CrossX2.Framework.Games.Utils;
+using Ssit.CrossX2.Framework.Games2D.Editor;
+using Ssit.CrossX2.Framework.Games2D.Map;
+using Ssit.CrossX2.Framework.Games2D.Utils;
 
 namespace Ssit.CrossX2.Editor.ViewModels
 {
