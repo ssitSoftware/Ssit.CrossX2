@@ -71,6 +71,9 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     // True when the current GPU render pass has the depth buffer attached (3D pass).
     private bool _currentPassHasDepth;
 
+    // Set when the render state may have changed: the next draw in the open GPU render pass sets its viewport and scissor again.
+    private bool _viewportUpdatePending;
+
     /// <summary>
     /// Depth format used by 3D render passes. Every pipeline bound inside a 3D pass must declare it.
     /// </summary>
@@ -402,6 +405,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     internal SDL_GPURenderPass* GetGpuRenderPass(bool depth)
     {
         // The shadow pass always draws into the shadow map (depth only); only 3D casters get this far in it.
+        // Its viewport doesn't depend on the render state.
         if (Shadows.InPass)
         {
             BeginNewRenderPass();
@@ -414,6 +418,14 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         }
 
         BeginNewRenderPass(depth: depth);
+
+        if (_viewportUpdatePending)
+        {
+            ApplyViewport();
+            ApplyClipRect();
+            _viewportUpdatePending = false;
+        }
+
         return _gpuRenderPass;
     }
 
@@ -474,7 +486,9 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         _stateManager.SetBlendMode(BlendMode.None);
 
         GeometryRenderer.FillRectangle(new RectangleF(Vector2.Zero, viewport.Size), color);
-        Flush();
+
+        // The next 3D draw has to start a new GPU render pass, which clears depth.
+        EndCurrentGpuRenderPass();
 
         _stateManager.RestoreState();
         _lightingManager.EnableLighting(lightingEnabled);
@@ -496,7 +510,17 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
         _gpuRenderPass = null;
     }
     
-    public void Flush() => EndCurrentGpuRenderPass();
+    /// <summary>
+    /// Called before the render state or the lighting changes: draws what is queued with the current ones. The GPU render
+    /// pass stays open, because every draw binds its pipeline, textures and uniforms again; only the viewport and the
+    /// scissor belong to the pass. Ending it here would make the GPU store and load the whole target (for shadow casters
+    /// the shadow map) for every object drawn with its own transform.
+    /// </summary>
+    public void Flush()
+    {
+        ((IRenderQueueInternal)RenderQueue).Flush();
+        _viewportUpdatePending = true;
+    }
 
     public void BeginNewRenderPass(RgbaColor? clearColor = null, bool? depth = null)
     {
@@ -551,6 +575,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
 
         ApplyViewport();
         ApplyClipRect();
+        _viewportUpdatePending = false;
     }
 
     /// <summary>

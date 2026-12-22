@@ -28,7 +28,7 @@ internal class LightingManager(LightingManager.IUpdateLightsHandler handler) : I
     }
 
     // Every setter flushes the render queue only when the lighting state really changes:
-    // a flush ends the current batch (vertex upload + new GPU render pass), and the map
+    // a flush ends the current batch (of 2D geometry: vertex upload + new GPU render pass), and the map
     // renderer re-applies the same lights for every layer.
 
     public void EnableLighting(bool enable)
