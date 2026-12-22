@@ -53,7 +53,7 @@ internal static partial class MeshAnimationsFile
     /// <summary>
     /// Replaces the mesh's animations with the sequences of its sidecar file, when there is one.
     /// </summary>
-    /// <exception cref="InvalidDataException">The sidecar file is malformed or the mesh has no animation to cut.</exception>
+    /// <exception cref="InvalidDataException">The sidecar file is malformed, or the mesh has no animation to cut.</exception>
     public static void TryApply(Mesh mesh, string meshPath, IFilesProvider filesProvider)
     {
         var path = GetPath(meshPath);
