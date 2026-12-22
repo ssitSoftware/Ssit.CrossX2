@@ -84,6 +84,7 @@ and meshes used by several nodes keep their own parts.
 
 glTF materials with alpha mode `MASK` (leaves, grass, fences) set `MeshPart.AlphaCutoff`: `DrawMesh` doesn't draw their
 pixels below the cutoff, and they cast no shadow there. Such parts are drawn after the solid ones.
+Double-sided materials set `MeshPart.DoubleSided`, so `DrawMesh` draws both sides of their triangles.
 
 Mesh objects are built from `VertexPcntt` vertices (position, color, normal, tangent, texture coordinates).
 glTF `TANGENT` attributes are used when present; otherwise (and always for `.x`) tangents are calculated by

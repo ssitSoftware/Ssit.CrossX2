@@ -17,4 +17,5 @@ internal struct RenderState()
     public ShadowMode ShadowMode = ShadowMode.None;
     // Alpha test of 3D geometry; 0 is off.
     public float AlphaCutoff = 0f;
+    public bool DoubleSided = false;
 }

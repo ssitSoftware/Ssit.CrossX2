@@ -17,6 +17,7 @@ internal class RenderStateProvider(StateManager.IUpdateHwModeHandler handler) : 
     public bool Render3D => _state.Render3D;
     public ShadowMode ShadowMode => _state.ShadowMode;
     public float AlphaCutoff => _state.AlphaCutoff;
+    public bool DoubleSided => _state.DoubleSided;
     // Not part of RenderState: a pass isn't saved / restored with the state stack.
     public bool ShadowPass { get; set; }
     

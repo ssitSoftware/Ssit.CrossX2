@@ -32,7 +32,7 @@ public static class MeshRenderingExtensions
             renderer.StateManager.SaveState();
             // Transform() pre-multiplies, so the part transform is applied first, then the current world matrix.
             renderer.StateManager.Transform(part.Transform);
-            SetAlphaCutoff(renderer, part);
+            ApplyMaterial(renderer, part);
             renderer.PrimitiveRenderer.RenderMesh(part.MeshObject, GetTexture(mesh, part, textures));
             renderer.StateManager.RestoreState();
         }
@@ -77,7 +77,7 @@ public static class MeshRenderingExtensions
             {
                 // Joint matrices already place the part in model space; the part (node) transform does not apply.
                 renderer.StateManager.SaveState();
-                SetAlphaCutoff(renderer, part);
+                ApplyMaterial(renderer, part);
                 renderer.PrimitiveRenderer.RenderSkinnedMesh(part.MeshObject, animator.GetSkinMatrices(part.SkinIndex), texture);
                 renderer.StateManager.RestoreState();
                 continue;
@@ -87,7 +87,7 @@ public static class MeshRenderingExtensions
 
             renderer.StateManager.SaveState();
             renderer.StateManager.Transform(transform);
-            SetAlphaCutoff(renderer, part);
+            ApplyMaterial(renderer, part);
             renderer.PrimitiveRenderer.RenderMesh(part.MeshObject, texture);
             renderer.StateManager.RestoreState();
         }
@@ -105,10 +105,14 @@ public static class MeshRenderingExtensions
         renderer.StateManager.RestoreState();
     }
 
-    private static void SetAlphaCutoff(IRenderer renderer, MeshPart part)
+    // Call between SaveState and RestoreState.
+    private static void ApplyMaterial(IRenderer renderer, MeshPart part)
     {
         if (part.AlphaCutoff > 0f)
             renderer.StateManager.SetAlphaCutoff(part.AlphaCutoff);
+
+        if (part.DoubleSided)
+            renderer.StateManager.SetDoubleSided(true);
     }
 
     private static ITexture GetTexture(Mesh mesh, MeshPart part, IReadOnlyList<ITexture> textures)

@@ -24,7 +24,11 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes;
 /// Alpha test of the part's material, set with <see cref="IStateManager.SetAlphaCutoff"/> when the part is drawn;
 /// 0 keeps the current one.
 /// </param>
-public sealed record MeshPart(string Name, IMeshObject MeshObject, int TextureIndex, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1, float AlphaCutoff = 0f)
+/// <param name="DoubleSided">
+/// True when both sides of the part are visible, set with <see cref="IStateManager.SetDoubleSided"/> when the part is drawn;
+/// false keeps the current setting.
+/// </param>
+public sealed record MeshPart(string Name, IMeshObject MeshObject, int TextureIndex, Matrix4x4 Transform, int NodeIndex = -1, int SkinIndex = -1, float AlphaCutoff = 0f, bool DoubleSided = false)
 {
     /// <summary>
     /// True when the part uses a texture.

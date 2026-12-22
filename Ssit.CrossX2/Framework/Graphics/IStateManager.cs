@@ -88,6 +88,12 @@ public interface IStateManager
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="cutoff"/> is out of range.</exception>
     void SetAlphaCutoff(float cutoff);
     /// <summary>
+    /// Sets whether both sides of 3D triangles drawn from now on are visible. By default (false) only the front side is, the
+    /// one seen counter-clockwise. Use it for thin geometry without a back side: leaves, cloth, paper. The back side is lit
+    /// with the reversed normal. Both sides always cast shadows. 2D drawing ignores it.
+    /// </summary>
+    void SetDoubleSided(bool doubleSided);
+    /// <summary>
     /// Starts a shadow pass for the current 3D camera: until <see cref="EndShadowPass"/>, only 3D triangles with
     /// <see cref="ShadowMode.Cast"/> are drawn, as depth seen from the shadow-casting light, into the shadow map.
     /// Everything else (clears, 2D drawing, non-casting geometry) is ignored. Draw the 3D scene once inside the pass and

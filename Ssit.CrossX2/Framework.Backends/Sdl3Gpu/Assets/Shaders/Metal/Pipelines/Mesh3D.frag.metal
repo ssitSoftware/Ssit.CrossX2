@@ -292,6 +292,7 @@ static void computeLighting(float3 worldPosition, float3 normal, float3 toCamera
 }
 
 fragment float4 fragmentMain(VertexOut in [[stage_in]],
+                              bool frontFacing [[front_facing]],
                               texture2d<float> tex [[texture(0)]],
                               texture2d<float> normalTex [[texture(1)]],
                               depth2d<float> shadowTex [[texture(2)]],
@@ -308,7 +309,9 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
     float4 texColor = tex.sample(samp, in.uv) * in.color;
     float4 specularSample = specularTex.sample(specularSamp, in.uv);
 
-    float3 normal = perturbNormal(in.worldNormal, in.worldTangent, normalTex.sample(normalSamp, in.uv).rgb);
+    // The back side (visible only with double-sided drawing) has the normals reversed.
+    float side = frontFacing ? 1.0 : -1.0;
+    float3 normal = perturbNormal(in.worldNormal, in.worldTangent, normalTex.sample(normalSamp, in.uv).rgb) * side;
 
     // Derivatives for the shadow filter's receiver plane, outside flow control.
     float3 dPdx = dfdx(in.worldPosition);
@@ -321,7 +324,7 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
     }
 
     bool shadowsOn = lights.shadowParams.x > 0.5;
-    float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal), in.position.xy, dPdx, dPdy,
+    float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal) * side, in.position.xy, dPdx, dPdy,
                                              lights, shadowTex, shadowSamp, shadowDepthTex, shadowDepthSamp) : 1.0;
     int shadowLight = shadowsOn ? int(lights.shadowParams.y) : -1;
 

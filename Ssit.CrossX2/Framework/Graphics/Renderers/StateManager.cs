@@ -48,11 +48,12 @@ public class StateManager : IStateManager
         var viewProjection = _state.ViewProjection;
         var shadowMode = _state.ShadowMode;
         var alphaCutoff = _state.AlphaCutoff;
+        var doubleSided = _state.DoubleSided;
         
         _state = _savedStates.Pop();
         
         if (blendMode != _state.BlendMode || clipRect != _state.ClipRect || _state.Transform != transform || _state.TintColor != tintColor || _state.Render3D != render3D || _state.ViewProjection != viewProjection
-            || _state.ShadowMode != shadowMode || _state.AlphaCutoff != alphaCutoff || _state.Viewport != viewport || _state.TextureFilter != textureFilter)
+            || _state.ShadowMode != shadowMode || _state.AlphaCutoff != alphaCutoff || _state.DoubleSided != doubleSided || _state.Viewport != viewport || _state.TextureFilter != textureFilter)
         {
             OnStateUpdated();
         }
@@ -141,6 +142,14 @@ public class StateManager : IStateManager
         if (_state.AlphaCutoff == cutoff) return;
 
         _state.AlphaCutoff = cutoff;
+        OnStateUpdated();
+    }
+
+    public void SetDoubleSided(bool doubleSided)
+    {
+        if (_state.DoubleSided == doubleSided) return;
+
+        _state.DoubleSided = doubleSided;
         OnStateUpdated();
     }
 

@@ -17,17 +17,17 @@ namespace Ssit.CrossX2.Framework.Graphics.Meshes.Gltf;
 /// POSITION, NORMAL (flat normals are generated when missing), TANGENT (calculated with <see cref="MeshTangents"/> when
 /// missing), TEXCOORD_n, COLOR_0, float and quantized (normalized or integer) attributes, base color factor (baked into
 /// vertex colors), base color texture, emissive texture (used as the glow map) and normal texture (the normal map,
-/// sampled with the base color UV set, scale ignored), alpha cutoff of MASK materials (<see cref="MeshPart.AlphaCutoff"/>) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
+/// sampled with the base color UV set, scale ignored), alpha cutoff of MASK materials (<see cref="MeshPart.AlphaCutoff"/>), double-sided materials (<see cref="MeshPart.DoubleSided"/>) - one <see cref="MeshTextureSlot"/> per textured material: embedded images
 /// (GLB buffer views, data URIs) are loaded, images referenced by file URI become external slots (path only), skins (JOINTS_0/WEIGHTS_0, up to <see cref="MeshSkin.MaxJoints"/> joints)
 /// and node animations (translation, rotation, scale with linear, step or cubic spline interpolation).
 /// </para>
 /// <para>
-/// In files without animations, rigid primitives that use the same texture slot and alpha cutoff are merged into one part: every part is a
+/// In files without animations, rigid primitives that use the same texture slot, alpha cutoff and sidedness are merged into one part: every part is a
 /// separate draw call, and exported foliage or props often have hundreds of tiny nodes. See <see cref="CreateParts"/>.
 /// </para>
 /// <para>
 /// Not supported yet: morph targets (and their weight animations), JOINTS_1/WEIGHTS_1 (more than 4 joints per vertex),
-/// sparse accessors, point/line primitives, texture transforms, double-sided materials,
+/// sparse accessors, point/line primitives, texture transforms, alpha blend mode of materials,
 /// Draco/meshopt compressed geometry.
 /// </para>
 /// </summary>
@@ -69,7 +69,7 @@ internal sealed class GltfMeshLoader
     private Vector3 _boundsMax = new(float.MinValue);
 
     /// <param name="MaxJointIndex">Largest JOINTS_0 index of a weighted joint, or -1 when the primitive has no skinning data.</param>
-    private sealed record PrimitiveData(string Name, VertexPcntt[] Vertices, uint[] Indices, VertexSkin[] Skin, int TextureIndex, float AlphaCutoff, Vector3[] Positions, int MaxJointIndex)
+    private sealed record PrimitiveData(string Name, VertexPcntt[] Vertices, uint[] Indices, VertexSkin[] Skin, int TextureIndex, float AlphaCutoff, bool DoubleSided, Vector3[] Positions, int MaxJointIndex)
     {
         public bool IsSkinned => MaxJointIndex >= 0;
 
@@ -252,33 +252,38 @@ internal sealed class GltfMeshLoader
 
     /// <summary>
     /// Creates the parts from the placed primitives. With <paramref name="mergeStatic"/>, rigid primitives with the same
-    /// texture slot and alpha cutoff become one part, with the node transforms applied to its vertices. Primitives placed
+    /// texture slot, alpha cutoff and sidedness become one part, with the node transforms applied to its vertices. Primitives placed
     /// by several nodes are not merged: their parts keep sharing one mesh object.
     /// Parts with an alpha cutoff go last: their soft edges are blended over what is already drawn.
     /// </summary>
     private void CreateParts(bool mergeStatic)
     {
         var groups = mergeStatic
-            ? _placements.Where(CanMerge).GroupBy(p => (p.Primitive.TextureIndex, p.Primitive.AlphaCutoff)).Where(g => g.Count() > 1).ToDictionary(g => g.Key, g => g.ToArray())
+            ? _placements.Where(CanMerge).GroupBy(p => GetMaterialKey(p.Primitive)).Where(g => g.Count() > 1).ToDictionary(g => g.Key, g => g.ToArray())
             : [];
 
         foreach (var placement in _placements.OrderBy(p => p.Primitive.AlphaCutoff > 0f))
         {
             var primitive = placement.Primitive;
 
-            if (groups.TryGetValue((primitive.TextureIndex, primitive.AlphaCutoff), out var group) && CanMerge(placement))
+            if (groups.TryGetValue(GetMaterialKey(primitive), out var group) && CanMerge(placement))
             {
                 // The merged part takes the place of its first primitive in the drawing order.
                 if (ReferenceEquals(placement, group[0]))
-                    _parts.Add(new MeshPart(placement.Name, MergePlacements(group), primitive.TextureIndex, Matrix4x4.Identity, AlphaCutoff: primitive.AlphaCutoff));
+                    _parts.Add(new MeshPart(placement.Name, MergePlacements(group), primitive.TextureIndex, Matrix4x4.Identity,
+                        AlphaCutoff: primitive.AlphaCutoff, DoubleSided: primitive.DoubleSided));
 
                 continue;
             }
 
             primitive.MeshObject ??= CreateMeshObject(primitive.Vertices, primitive.Indices, primitive.Skin);
-            _parts.Add(new MeshPart(placement.Name, primitive.MeshObject, primitive.TextureIndex, placement.Transform, placement.NodeIndex, placement.SkinIndex, primitive.AlphaCutoff));
+            _parts.Add(new MeshPart(placement.Name, primitive.MeshObject, primitive.TextureIndex, placement.Transform, placement.NodeIndex, placement.SkinIndex,
+                primitive.AlphaCutoff, primitive.DoubleSided));
         }
     }
+
+    // Everything a part has one of, so primitives have to share it to be merged.
+    private static (int, float, bool) GetMaterialKey(PrimitiveData primitive) => (primitive.TextureIndex, primitive.AlphaCutoff, primitive.DoubleSided);
 
     // Normals can't be transformed by a matrix without an inverse (e.g. zero scale), such a primitive stays separate.
     private static bool CanMerge(PrimitivePlacement placement)
@@ -673,7 +678,7 @@ internal sealed class GltfMeshLoader
 
         var textureIndex = materialIndex is { } index2 ? GetMaterialTexture(index2) : -1;
 
-        return new PrimitiveData(meshName, tangentVertices, indices, skin, textureIndex, GetAlphaCutoff(material), positions, maxJointIndex);
+        return new PrimitiveData(meshName, tangentVertices, indices, skin, textureIndex, GetAlphaCutoff(material), (bool?)material?["doubleSided"] ?? false, positions, maxJointIndex);
     }
 
     private VertexSkin[] ReadSkin(int jointsAccessor, int weightsAccessor, out int maxJointIndex)

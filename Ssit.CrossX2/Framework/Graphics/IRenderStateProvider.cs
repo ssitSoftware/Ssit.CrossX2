@@ -55,6 +55,10 @@ public interface IRenderStateProvider
     /// </summary>
     float AlphaCutoff { get; }
     /// <summary>
+    /// True when both sides of 3D triangles are drawn, false when only the front one (see <see cref="IStateManager.SetDoubleSided"/>).
+    /// </summary>
+    bool DoubleSided { get; }
+    /// <summary>
     /// True when 3D geometry drawn with the current state casts or receives shadows.
     /// </summary>
     bool ShadowsEnabled => ShadowMode != ShadowMode.None;

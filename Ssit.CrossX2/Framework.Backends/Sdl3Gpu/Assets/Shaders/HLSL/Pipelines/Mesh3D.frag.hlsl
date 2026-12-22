@@ -319,7 +319,7 @@ float3 PerturbNormal(float3 worldNormal, float4 worldTangent, float3 mapSample)
     return lengthSq > 1e-12 ? p * rsqrt(lengthSq) : n;
 }
 
-float4 fragmentMain(VertexOut input) : SV_Target0
+float4 fragmentMain(VertexOut input, bool isFrontFace : SV_IsFrontFace) : SV_Target0
 {
     // Diffuse, normal and specular maps are always bound: the pipeline falls back to 1x1 white / flat / black textures.
     // Sampled outside flow control so implicit-derivative sampling stays valid.
@@ -344,10 +344,13 @@ float4 fragmentMain(VertexOut input) : SV_Target0
     // Glossiness (alpha) 0..1 -> Blinn-Phong exponent 2..128: broad sheen to tight highlight.
     float shininess = exp2(1.0 + 6.0 * specularSample.a);
 
+    // The back side (visible only with double-sided drawing) has the normals reversed.
+    float side = isFrontFace ? 1.0 : -1.0;
+
     float3 diffuseLight;
     float3 specularLight;
-    ComputeLighting(input.worldPosition, PerturbNormal(input.worldNormal, input.worldTangent, normalSample),
-                    normalize(input.worldNormal), toCamera, shininess, input.position.xy, dPdx, dPdy,
+    ComputeLighting(input.worldPosition, PerturbNormal(input.worldNormal, input.worldTangent, normalSample) * side,
+                    normalize(input.worldNormal) * side, toCamera, shininess, input.position.xy, dPdx, dPdy,
                     diffuseLight, specularLight);
 
     // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.

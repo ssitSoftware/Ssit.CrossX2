@@ -122,6 +122,13 @@ renderer.StateManager.RestoreState();
 
 `DrawMesh` sets it for mesh parts that need it (`MeshPart.AlphaCutoff`, from glTF materials with alpha mode `MASK`).
 
+## Double-sided geometry
+
+Only the front side of 3D triangles (the one seen counter-clockwise) is drawn by default. For thin geometry without a back
+side, like leaves or cloth, turn it off with `StateManager.SetDoubleSided(true)`. The back side is lit with the reversed
+normal. It is render state too, and `DrawMesh` sets it for mesh parts that need it (`MeshPart.DoubleSided`, from
+double-sided glTF materials). Both sides always cast shadows.
+
 ## Shadows
 
 3D geometry can cast and receive shadows from the first directional `GlobalLight` (one with a non-zero direction).

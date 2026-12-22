@@ -20,7 +20,8 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// that leaves the vertex normal unchanged, and a specular map: the texture's <see cref="TextureMaps.Specular"/> map
 /// (Blinn-Phong highlights, viewed from the camera position derived from the view projection), otherwise a built-in
 /// 1x1 black one (no highlights). All variants share the Mesh3D fragment shader.
-/// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW).
+/// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW),
+/// unless the geometry is double-sided (<see cref="IStateManager.SetDoubleSided"/>, separate pipelines created on first use).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
 /// <para>
 /// Shadows: inside a shadow pass (<see cref="IStateManager.BeginShadowPass"/>) a depth-only variant (same vertex shader,
@@ -35,6 +36,9 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     private readonly SdlGpuRenderer _gpuRenderer;
     private readonly SDL_GPUDevice* _device;
     private readonly SDL_GPUGraphicsPipeline*[] _pipelines = new SDL_GPUGraphicsPipeline*[SdlGpuBlendStateFactory.AllModes.Length];
+
+    // Without culling, created when the first double-sided geometry is drawn with this pipeline.
+    private SDL_GPUGraphicsPipeline*[] _doubleSidedPipelines;
 
     private readonly bool _normalMapped;
     private readonly bool _skinned;
@@ -84,30 +88,48 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         };
         _vertexShaderName = vertexShaderName;
 
-        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, vertexShaderName, "vertexMain",
-            SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: skinned ? 2 : 1);
+        CreatePipelines(_pipelines, SDL_GPUCullMode.SDL_GPU_CULLMODE_BACK);
+
+        _whiteTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 255, 255, 255, 255);
+        // Tangent-space (0, 0, 1): the shader decodes 128 as zero, so this leaves the normal exactly as it is.
+        _flatNormalTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 128, 128, 255, 255);
+        // No specular color: surfaces without a specular map get no highlights.
+        _blackTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 0, 0, 0, 0);
+
+        // Mesh UVs commonly go outside 0..1 (tiling), so 3D samplers repeat instead of clamping.
+        _linearSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_LINEAR, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR);
+        _pointSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_NEAREST, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST);
+    }
+
+    /// <summary>
+    /// Creates the pipelines of all blend modes with the given culling.
+    /// </summary>
+    private void CreatePipelines(SDL_GPUGraphicsPipeline*[] pipelines, SDL_GPUCullMode cullMode)
+    {
+        SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, _vertexShaderName, "vertexMain",
+            SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: _skinned ? 2 : 1);
         // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map, samplers 2 and 3 = shadow map
         // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search), sampler 4 = specular map.
-        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 5, numUniformBuffers: 1);
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 5, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
 
-        var vertexComponents = normalMapped ? VertexPcntt.Components : VertexPcnt.Components;
+        var vertexComponents = _normalMapped ? VertexPcntt.Components : VertexPcnt.Components;
 
-        var vertexBufferCount = skinned ? 2 : 1;
+        var vertexBufferCount = _skinned ? 2 : 1;
         var vertexBufferDescriptions = stackalloc SDL_GPUVertexBufferDescription[vertexBufferCount];
         vertexBufferDescriptions[0] = GpuVertexLayout.CreateVertexBufferDescription(vertexComponents);
 
         var vertexAttributesManaged = GpuVertexLayout.CreateVertexAttributes(vertexComponents);
 
-        if (skinned)
+        if (_skinned)
         {
             vertexBufferDescriptions[1] = GpuVertexLayout.CreateSkinVertexBufferDescription(slot: 1);
             vertexAttributesManaged = [..vertexAttributesManaged, ..GpuVertexLayout.CreateSkinVertexAttributes((uint)vertexAttributesManaged.Length, bufferSlot: 1)];
         }
 
-        var swapchainFormat = SDL_GetGPUSwapchainTextureFormat(_device, gpuRenderer.Window);
+        var swapchainFormat = SDL_GetGPUSwapchainTextureFormat(_device, _gpuRenderer.Window);
 
         var colorTargetDescriptions = stackalloc SDL_GPUColorTargetDescription[1];
 
@@ -125,7 +147,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                 {
                     vertex_shader = vertexShader,
                     fragment_shader = fragmentShader,
-                    primitive_type = primitiveType,
+                    primitive_type = _primitiveType,
                     vertex_input_state = new SDL_GPUVertexInputState
                     {
                         vertex_buffer_descriptions = vertexBufferDescriptions,
@@ -136,7 +158,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                     rasterizer_state = new SDL_GPURasterizerState
                     {
                         fill_mode = SDL_GPUFillMode.SDL_GPU_FILLMODE_FILL,
-                        cull_mode = SDL_GPUCullMode.SDL_GPU_CULLMODE_BACK,
+                        cull_mode = cullMode,
                         front_face = SDL_GPUFrontFace.SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE,
                     },
                     depth_stencil_state = new SDL_GPUDepthStencilState
@@ -150,7 +172,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                     {
                         color_target_descriptions = colorTargetDescriptions,
                         num_color_targets = 1,
-                        depth_stencil_format = gpuRenderer.DepthFormat,
+                        depth_stencil_format = _gpuRenderer.DepthFormat,
                         has_depth_stencil_target = true,
                     },
                 };
@@ -160,22 +182,26 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                 if (pipeline == null)
                     throw new InvalidOperationException($"SDL_CreateGPUGraphicsPipeline failed: {SDL_GetError()}");
 
-                _pipelines[(int)blendMode] = pipeline;
+                pipelines[(int)blendMode] = pipeline;
             }
         }
 
         SDL_ReleaseGPUShader(_device, vertexShader);
         SDL_ReleaseGPUShader(_device, fragmentShader);
+    }
 
-        _whiteTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 255, 255, 255, 255);
-        // Tangent-space (0, 0, 1): the shader decodes 128 as zero, so this leaves the normal exactly as it is.
-        _flatNormalTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 128, 128, 255, 255);
-        // No specular color: surfaces without a specular map get no highlights.
-        _blackTexture = GpuTextureHelper.CreateSolidColorTexture(_device, 0, 0, 0, 0);
+    private SDL_GPUGraphicsPipeline* GetPipeline(BlendMode blendMode, bool doubleSided)
+    {
+        if (!doubleSided)
+            return _pipelines[(int)blendMode];
 
-        // Mesh UVs commonly go outside 0..1 (tiling), so 3D samplers repeat instead of clamping.
-        _linearSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_LINEAR, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_LINEAR);
-        _pointSampler = CreateSampler(SDL_GPUFilter.SDL_GPU_FILTER_NEAREST, SDL_GPUSamplerMipmapMode.SDL_GPU_SAMPLERMIPMAPMODE_NEAREST);
+        if (_doubleSidedPipelines == null)
+        {
+            _doubleSidedPipelines = new SDL_GPUGraphicsPipeline*[_pipelines.Length];
+            CreatePipelines(_doubleSidedPipelines, SDL_GPUCullMode.SDL_GPU_CULLMODE_NONE);
+        }
+
+        return _doubleSidedPipelines[(int)blendMode];
     }
 
     public void Bind(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUTexture*[] textures, Matrix4x4 transform)
@@ -187,7 +213,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             return;
         }
 
-        SDL_BindGPUGraphicsPipeline(renderPass, _pipelines[(int)_gpuRenderer.RenderStateProvider.BlendMode]);
+        SDL_BindGPUGraphicsPipeline(renderPass, GetPipeline(_gpuRenderer.RenderStateProvider.BlendMode, _gpuRenderer.RenderStateProvider.DoubleSided));
 
         var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
         var glow = textures.Length > ISdlGpuPipeline.GlowTexture ? textures[ISdlGpuPipeline.GlowTexture] : null;
@@ -513,6 +539,17 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         {
             if (pipeline != null)
                 SDL_ReleaseGPUGraphicsPipeline(_device, pipeline);
+        }
+
+        if (_doubleSidedPipelines != null)
+        {
+            foreach (var pipeline in _doubleSidedPipelines)
+            {
+                if (pipeline != null)
+                    SDL_ReleaseGPUGraphicsPipeline(_device, pipeline);
+            }
+
+            _doubleSidedPipelines = null;
         }
 
         if (_shadowPipeline != null)
