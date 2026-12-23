@@ -7,8 +7,15 @@ namespace Ssit.CrossX2.Framework.Graphics.Internal;
 
 public static class TextureHelper
 {
-    public static (ITexture, ITexture) LoadComplexSheet(IFilesProvider filesProvider, IIoCContainer container, string path)
+    public static (ITexture, ITexture) LoadComplexSheet(IFilesProvider filesProvider, IIoCContainer container, string path) =>
+        LoadComplexSheet(filesProvider, container, path, out _);
+
+    /// <param name="antialiased">True when the sheet has partially covered pixels: a translucent edge, or a blend of the
+    /// fill (white) and the outline (black).</param>
+    internal static (ITexture, ITexture) LoadComplexSheet(IFilesProvider filesProvider, IIoCContainer container, string path, out bool antialiased)
     {
+        antialiased = false;
+
         using var stream = filesProvider.Open(path);
         var colors = ImagesUtility.LoadImage(stream);
         
@@ -23,6 +30,8 @@ public static class TextureHelper
                 
                 if (color.A > 0)
                 {
+                    antialiased |= color.A < 255 || color.G is > 0 and < 255;
+
                     int outlineAlpha = color.A;
                     int fillAlpha = color.G * color.A / 255;
 

@@ -51,7 +51,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     
     public IGeometryRenderer GeometryRenderer => field ??= new GeometryRendererImpl(RenderQueue);
     public ISpriteRenderer SpriteRenderer => field ??= new SpriteRendererImpl(RenderQueue);
-    public ITextRenderer TextRenderer => field ??= new TextRenderer(RenderQueue);
+    public ITextRenderer TextRenderer => field ??= new TextRenderer(RenderQueue, StateManager, RenderStateProvider);
     public IRenderQueue RenderQueue { get; private set; }
 
     public SdlGpuRenderTargetStruct DefaultOutputTarget { get; set; }

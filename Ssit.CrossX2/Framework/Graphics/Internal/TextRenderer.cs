@@ -5,7 +5,7 @@ using Ssit.CrossX2.Framework.Text;
 
 namespace Ssit.CrossX2.Framework.Graphics.Internal;
 
-public class TextRenderer(IRenderQueue renderQueue): ITextRenderer
+public class TextRenderer(IRenderQueue renderQueue, IStateManager stateManager, IRenderStateProvider stateProvider): ITextRenderer
 {
     private readonly IQuadsRenderer _quadsRenderer = new QuadsRenderer(renderQueue);
     
@@ -18,7 +18,17 @@ public class TextRenderer(IRenderQueue renderQueue): ITextRenderer
             return;
         }
         
-        GlyphFontRenderer.RenderText(_quadsRenderer, glyphFont, text, position, align, scale, color ?? RgbaColor.White, outlineColor ?? RgbaColor.Black, spacing, lineSpacing, context);
+        var previousFilter = stateProvider.TextureFilter;
+        stateManager.SetTextureFilter(GetTextureFilter(glyphFont, scale));
+
+        try
+        {
+            GlyphFontRenderer.RenderText(_quadsRenderer, glyphFont, text, position, align, scale, color ?? RgbaColor.White, outlineColor ?? RgbaColor.Black, spacing, lineSpacing, context);
+        }
+        finally
+        {
+            stateManager.SetTextureFilter(previousFilter);
+        }
     }
 
     public void DrawText(IFont font, TextSource text, RectangleF position, ContentAlign align = ContentAlign.Left, float scale = 1,
@@ -35,7 +45,27 @@ public class TextRenderer(IRenderQueue renderQueue): ITextRenderer
             paragraphSpacing = glyphFont.Metrics.LineHeight / 4f;
         }
 
-        GlyphFontRenderer.RenderText(_quadsRenderer, glyphFont, text, position, align, scale, color ?? RgbaColor.White,
-            outlineColor ?? RgbaColor.Black, spacing, paragraphSpacing, lineSpacing, context);
+        var previousFilter = stateProvider.TextureFilter;
+        stateManager.SetTextureFilter(GetTextureFilter(glyphFont, scale));
+
+        try
+        {
+            GlyphFontRenderer.RenderText(_quadsRenderer, glyphFont, text, position, align, scale, color ?? RgbaColor.White,
+                outlineColor ?? RgbaColor.Black, spacing, paragraphSpacing, lineSpacing, context);
+        }
+        finally
+        {
+            stateManager.SetTextureFilter(previousFilter);
+        }
+    }
+
+    /// <summary>
+    /// Point sampling drops or repeats whole pixels of a scaled glyph, which destroys antialiased edges - they need linear
+    /// sampling. At 1:1 (and for pixel fonts) the current filter is kept, so the glyphs stay sharp.
+    /// </summary>
+    private TextureFilter GetTextureFilter(IGlyphFont font, float scale)
+    {
+        var isScaled = MathF.Abs(scale * stateProvider.Scale - 1f) > 0.001f;
+        return font.Antialiased && isScaled ? TextureFilter.Linear : stateProvider.TextureFilter;
     }
 }

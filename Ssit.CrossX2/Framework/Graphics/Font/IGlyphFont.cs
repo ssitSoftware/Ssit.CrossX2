@@ -8,4 +8,9 @@ public interface IGlyphFont: IFont, IDisposable
     Glyph GetGlyph(char c);
     ITexture FontSheet { get; }
     ITexture OutlineSheet { get; }
+    /// <summary>
+    /// True when the glyphs have smooth (partially covered) edges. Scaled text of such a font is sampled linearly;
+    /// a pixel font keeps the current texture filter, so it stays crisp.
+    /// </summary>
+    bool Antialiased => false;
 }

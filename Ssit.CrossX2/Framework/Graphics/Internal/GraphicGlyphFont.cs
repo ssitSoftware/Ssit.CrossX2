@@ -10,6 +10,7 @@ internal class GraphicGlyphFont : GlyphFont, IGlyphFont
 {
     public ITexture OutlineSheet { get; }
     public ITexture FontSheet { get; }
+    public bool Antialiased { get; }
 
     public int LineSize => Metrics.LineHeight;
     
@@ -19,7 +20,8 @@ internal class GraphicGlyphFont : GlyphFont, IGlyphFont
         Load(stream);
 
         var sheetPath = Path.Combine(Path.GetDirectoryName(path) ?? "", Path.GetFileNameWithoutExtension(path)) + ".png";
-        (FontSheet, OutlineSheet) = TextureHelper.LoadComplexSheet(filesProvider, iocContainer, sheetPath);
+        (FontSheet, OutlineSheet) = TextureHelper.LoadComplexSheet(filesProvider, iocContainer, sheetPath, out var antialiased);
+        Antialiased = antialiased;
     }
 
     public void Dispose()
