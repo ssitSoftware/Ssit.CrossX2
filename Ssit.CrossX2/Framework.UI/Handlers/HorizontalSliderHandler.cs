@@ -40,7 +40,7 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
         
         if (height.IsAuto)
         {
-            height = new Length(AttachedView.Template.Thumb.Height);
+            height = new Length(AttachedView.Template.Thumb.Height / AttachedView.Template.TextureScale);
         }
 
         if (width.IsAuto)
@@ -63,6 +63,11 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
         }
     }
 
+    /// <summary>
+    /// Size of a texture pixel on the screen.
+    /// </summary>
+    private float TexturePixelScale => CurrentScale / AttachedView.Template.TextureScale;
+
     protected override void OnDraw(IRenderer renderer)
     {
         var sb = TrackBounds;
@@ -70,7 +75,7 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
         var offset = AttachedView.Value.Value - AttachedView.Min;
         var floatOffset = (float) offset / (AttachedView.Max - AttachedView.Min);
         
-        var thumbSize = AttachedView.Template.Thumb.Size.ToVector() * CurrentScale;
+        var thumbSize = AttachedView.Template.Thumb.Size.ToVector() * TexturePixelScale;
         var totalWidth = sb.Width - thumbSize.X;
 
         var fgColor =
@@ -85,14 +90,20 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
         // showed 1 px higher than the middle.
         var thumbRect = new RectangleF(MathF.Round(sb.X + floatOffset * totalWidth), MathF.Round(sb.Center.Y - thumbSize.Y / 2), thumbSize.X, thumbSize.Y);
 
-        var trackHeight = AttachedView.Template.Track.Height * CurrentScale;
+        var trackHeight = AttachedView.Template.Track.Height * TexturePixelScale;
         var posY = MathF.Round(sb.Center.Y - trackHeight / 2f);
 
         var startX = MathF.Round(sb.X);
-        var middleX = MathF.Round(sb.X + AttachedView.Template.TrackStart.Width * CurrentScale);
-        var endX = MathF.Round(sb.Right - AttachedView.Template.TrackEnd.Width * CurrentScale);
+        var middleX = MathF.Round(sb.X + AttachedView.Template.TrackStart.Width * TexturePixelScale);
+        var endX = MathF.Round(sb.Right - AttachedView.Template.TrackEnd.Width * TexturePixelScale);
         var rightX = MathF.Round(sb.Right);
         var trackLength = endX - middleX;
+
+        renderer.StateManager.SaveState();
+        if (AttachedView.Template.TextureScale != 1)
+        {
+            renderer.StateManager.SetTextureFilter(TextureFilter.Linear);
+        }
         
         renderer.SpriteRenderer.Draw(_texture.Resource.Texture, new RectangleF(startX, posY, middleX - startX, trackHeight), AttachedView.Template.TrackStart, nullableColor: fgColor); 
         renderer.SpriteRenderer.Draw(_texture.Resource.Outline, new RectangleF(startX, posY, middleX - startX, trackHeight), AttachedView.Template.TrackStart, nullableColor: outlineColor);
@@ -105,6 +116,8 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
         
         renderer.SpriteRenderer.Draw(_texture.Resource.Texture, thumbRect, AttachedView.Template.Thumb, nullableColor: fgColor);
         renderer.SpriteRenderer.Draw(_texture.Resource.Outline, thumbRect, AttachedView.Template.Thumb, nullableColor: outlineColor);
+
+        renderer.StateManager.RestoreState();
     }
 
     public bool OnUiButton(UiButton button, IInputContext context)
@@ -191,7 +204,7 @@ public class HorizontalSliderHandler<TSlider> : ViewHandler<TSlider>, IUiCommand
     private void UpdateValueFromPosition(float pointerX)
     {
         var sb = TrackBounds;
-        var thumbWidth = AttachedView.Template.Thumb.Width * CurrentScale;
+        var thumbWidth = AttachedView.Template.Thumb.Width * TexturePixelScale;
         var totalWidth = sb.Width - thumbWidth;
 
         if (totalWidth <= 0) return;
