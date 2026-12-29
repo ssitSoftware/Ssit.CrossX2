@@ -23,7 +23,7 @@ public class MersenneTwister
                 {
                     if (field == null)
                     {
-                        field = new ((ulong)DateTime.Now.Ticks);
+                        field = new ((uint)DateTime.Now.Ticks);
                     }
                 }
             }
@@ -31,7 +31,7 @@ public class MersenneTwister
         }
     }
     
-    public MersenneTwister(ulong seed = 0)
+    public MersenneTwister(uint seed = 0)
     {
         Sgenrand(seed + 4327);
     }
@@ -72,9 +72,9 @@ public class MersenneTwister
     /// [KNUTH 1981, The Art of Computer Programming Vol. 2 (2nd Ed.), pp102] 
     /// </summary>
     /// <param name="seed"></param>
-    private void Sgenrand(ulong seed)
+    private void Sgenrand(uint seed)
     {
-        _mt[0] = seed & 0xffffffff;
+        _mt[0] = seed;
         for (_mti = 1; _mti < N; _mti++)
             _mt[_mti] = (69069 * _mt[_mti - 1]) & 0xffffffff;
     }
