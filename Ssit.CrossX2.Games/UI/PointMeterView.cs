@@ -17,6 +17,12 @@ public class PointMeterView: Background
     /// <summary>Width of one frame (column) in the texture, in texture pixels.</summary>
     public int TextureColumnWidth { get; set; }
 
+    /// <summary>
+    /// Number of texture pixels per design pixel, e.g. with 4 a frame of 56 x 48 is drawn as 14 x 12.
+    /// Other than 1 (default) - the texture is sampled smoothly, so its frames need a transparent margin.
+    /// </summary>
+    public float TextureScale { get; set; } = 1;
+
     /// <summary>Current HP.</summary>
     public SharedValue<int> Value { get; set; }
 

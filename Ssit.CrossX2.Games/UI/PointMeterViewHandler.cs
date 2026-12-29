@@ -22,6 +22,11 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
             throw new InvalidOperationException("PointMeterView.FillLevels must be at least 2 (empty and full frame).");
         }
 
+        if (AttachedView.TextureScale <= 0)
+        {
+            throw new InvalidOperationException("PointMeterView.TextureScale must be greater than 0.");
+        }
+
         if (AttachedView.FillValue < 1)
         {
             throw new InvalidOperationException("PointMeterView.FillValue must be at least 1.");
@@ -87,7 +92,7 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
                 var count = HeartsCount;
                 if (count > 0)
                 {
-                    Length heartsWidth = count * ColumnWidth;
+                    Length heartsWidth = count * ColumnWidth / AttachedView.TextureScale;
                     width = heartsWidth + AttachedView.Spacing * (count - 1);
                 }
                 else
@@ -99,7 +104,7 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
 
         if (height.IsAuto)
         {
-            height = verticalAlign == Align.Fill ? Length.Fill : (Length)FrameHeight;
+            height = verticalAlign == Align.Fill ? Length.Fill : (Length)(FrameHeight / AttachedView.TextureScale);
         }
     }
 
@@ -123,8 +128,9 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
         var columnWidth = ColumnWidth;
         var frameHeight = FrameHeight;
 
-        var heartWidth = columnWidth * scale;
-        var heartHeight = frameHeight * scale;
+        var textureScale = AttachedView.TextureScale;
+        var heartWidth = columnWidth * scale / textureScale;
+        var heartHeight = frameHeight * scale / textureScale;
         var spacing = AttachedView.Spacing.Calculate(scale, ScreenBounds.Width);
 
         var value = Math.Max(0, AttachedView.Value?.Value ?? 0);
@@ -135,7 +141,8 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
         var x = ScreenBounds.X;
         var y = ScreenBounds.Y + (ScreenBounds.Height - heartHeight) / 2;
 
-        renderer.StateManager.SetTextureFilter(TextureFilter.Point);
+        renderer.StateManager.SaveState();
+        renderer.StateManager.SetTextureFilter(textureScale != 1 ? TextureFilter.Linear : TextureFilter.Point);
 
         for (var idx = 0; idx < count; ++idx)
         {
@@ -152,6 +159,8 @@ internal class PointMeterViewHandler: BackgroundHandler<PointMeterView>
 
             x += heartWidth + spacing;
         }
+
+        renderer.StateManager.RestoreState();
     }
 
     protected override void OnDispose(bool disposing)
