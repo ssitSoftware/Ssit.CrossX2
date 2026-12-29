@@ -34,11 +34,12 @@ internal static class SdlGpuBlendStateFactory
         BlendMode.Multiply => new SDL_GPUColorTargetBlendState
         {
             enable_blend = true,
+            // target * (source + 1 - alpha): with a premultiplied source it fades from no change to the full multiply.
             src_color_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_DST_COLOR,
-            dst_color_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_ZERO,
+            dst_color_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
             color_blend_op = SDL_GPUBlendOp.SDL_GPU_BLENDOP_ADD,
             src_alpha_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_DST_ALPHA,
-            dst_alpha_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_ZERO,
+            dst_alpha_blendfactor = SDL_GPUBlendFactor.SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
             alpha_blend_op = SDL_GPUBlendOp.SDL_GPU_BLENDOP_ADD,
         },
 

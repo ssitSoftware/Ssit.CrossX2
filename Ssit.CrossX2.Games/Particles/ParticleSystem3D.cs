@@ -61,6 +61,11 @@ public class ParticleSystem3D : IDisposable
         /// </summary>
         public required Func<float, float, float?> GetGroundHeight { get; init; }
 
+        /// <summary>
+        /// Called with the position and the size of every particle that stays on the ground, e.g. to leave a mark there.
+        /// </summary>
+        public Action<Vector3, float> OnLanded { get; init; }
+
         public BlendMode BlendMode { get; init; } = BlendMode.AlphaBlend;
 
         /// <summary>
@@ -269,6 +274,7 @@ public class ParticleSystem3D : IDisposable
         particle.IsOnGround = true;
         particle.GroundNormal = normal;
         particle.TimeLeft = particle.GroundTime;
+        _parameters.OnLanded?.Invoke(particle.Position, particle.Size);
 
         // It falls over on its side. One that stands exactly upright falls in any direction.
         var lyingAxis = particle.Axis - normal * Vector3.Dot(particle.Axis, normal);

@@ -65,6 +65,12 @@ public void Draw(IRenderer renderer, ITexture texture)
 
 Render state includes texture filtering, blending, clipping, the viewport, tinting, and transforms. Reset or set state explicitly when drawing independent systems so rendering behavior does not leak between callers.
 
+### Multiply
+
+`BlendMode.Multiply` tints what is already drawn: the target is multiplied by the source color, and transparent parts of the
+source leave it as it is. Use it for stains and marks on the ground: draw them right after the ground with lighting turned off.
+The ground under them is already lit and shadowed, so they are as well. In 3D it tests depth but doesn't write it.
+
 ### Viewport
 
 `StateManager.SetViewport` limits drawing to a part of the render target, given in render target pixels; null goes back
@@ -252,6 +258,8 @@ By default a particle points where it flies and lies where it lands. For other k
   they land.
 - `Tumble` makes particles turn over in the air instead of pointing where they fly, `AspectRatio` makes them long and
   `Bounciness` lets them bounce off the ground, e.g. for shells of a gun.
+
+`OnLanded` is called for every particle that stays on the ground, e.g. to leave a mark there.
 
 Particles receive light and shadows (unless `IsLit` is false), but cast none, and they are not drawn in the glow pass.
 

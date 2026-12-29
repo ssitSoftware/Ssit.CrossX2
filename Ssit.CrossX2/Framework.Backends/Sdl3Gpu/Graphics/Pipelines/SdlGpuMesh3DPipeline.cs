@@ -21,7 +21,7 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// (Blinn-Phong highlights, viewed from the camera position derived from the view projection), otherwise a built-in
 /// 1x1 black one (no highlights). The texture's <see cref="TextureMaps.Glow"/> map is added on top of the lit color, so its
 /// parts are bright in the dark too; the glow pass draws only that map. All variants share the Mesh3D fragment shader.
-/// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW),
+/// Depth test/write is on (depth buffer comes from the 3D render pass; <see cref="BlendMode.Multiply"/> writes none) and back faces are culled (front = CCW),
 /// unless the geometry is double-sided (<see cref="IStateManager.SetDoubleSided"/>, separate pipelines created on first use).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
 /// <para>
@@ -166,7 +166,9 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                     {
                         compare_op = SDL_GPUCompareOp.SDL_GPU_COMPAREOP_LESS,
                         enable_depth_test = true,
-                        enable_depth_write = true,
+                        // Multiplying only tints what is already there. With depth, overlapping stains lying on the same
+                        // ground would cut holes in each other.
+                        enable_depth_write = blendMode != BlendMode.Multiply,
                         enable_stencil_test = false,
                     },
                     target_info = new SDL_GPUGraphicsPipelineTargetInfo
