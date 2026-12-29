@@ -185,6 +185,48 @@ void DrawScene(IRenderer renderer)
   shadows but spreads the 32 filter samples thinner, which shows as fine noise.
 - `Strength` - 1 blocks the light completely, lower values give lighter shadows.
 
+## Changing vertex data
+
+A vertex buffer created with `CreateVertexBufferParameters.IsDynamic` is meant for geometry that is different in every
+frame. It reuses the memory for the upload, and `SetData` never waits for the frames that still draw the previous data.
+Create the buffer for the largest size once, then upload and draw only the used part:
+
+```csharp
+buffer.SetData(vertices, vertexCount);
+renderer.PrimitiveRenderer.RenderVertices(PrimitiveType.Triangles, buffer, 0, vertexCount, texture);
+```
+
+Set the data once per frame, before it is drawn.
+
+## 3D particles
+
+`ParticleSystem3D` from `Ssit.CrossX2.Games` simulates particles that fly in an arc, land on the ground and disappear
+after a while. All particles of one system have the same texture and blending and are drawn with one draw call. When the
+system is full, new particles replace old ones.
+
+```csharp
+_drops = container.IoCConstruct<ParticleSystem3D>(new ParticleSystem3D.Parameters
+{
+    TexturePath = "assets:/Textures/Drops.png",   // two rows: in the air, on the ground
+    FrameCount = 4,                               // shapes in every row
+    MaxParticles = 1024,
+    GetGroundHeight = (x, z) => 0                 // null outside of the ground removes the particle
+});
+
+_drops.Emit(burst, position, direction);          // burst: ParticleBurst3D with the number, speeds, sizes, ...
+_drops.Update(dt);                                // once per frame
+_drops.Render(renderer, cameraPosition);          // in 3D mode, after the opaque scene
+```
+
+By default a particle points where it flies and lies where it lands. For other kinds of particles:
+
+- `ParticleBurst3D.AirTime` ends the flight in the air, e.g. for sparks. With a `GroundTime` of 0 they also disappear when
+  they land.
+- `Tumble` makes particles turn over in the air instead of pointing where they fly, `AspectRatio` makes them long and
+  `Bounciness` lets them bounce off the ground, e.g. for shells of a gun.
+
+Particles receive light and shadows (unless `IsLit` is false), but cast none, and they are not drawn in the glow pass.
+
 ## Post Rendering
 
 `IPostRenderer` draws after the game image has been composed to the screen area. It receives the target viewport where the game image was drawn. Use it for overlays or effects that need screen-space coordinates.

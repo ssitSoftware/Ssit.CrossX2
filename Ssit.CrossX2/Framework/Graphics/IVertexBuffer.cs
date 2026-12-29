@@ -17,4 +17,9 @@ public interface IVertexBuffer: IDisposable
     /// Uploads vertex data. TVertex must match <see cref="Components"/> (e.g. <see cref="VertexPct"/>).
     /// </summary>
     void SetData<TVertex>( TVertex[] data ) where TVertex : unmanaged;
+    /// <summary>
+    /// Uploads only the first <paramref name="count"/> vertices of the array, to the start of the buffer. For geometry whose
+    /// size changes: the array and the buffer are created once, for the largest size.
+    /// </summary>
+    void SetData<TVertex>(TVertex[] data, int count) where TVertex : unmanaged;
 }
