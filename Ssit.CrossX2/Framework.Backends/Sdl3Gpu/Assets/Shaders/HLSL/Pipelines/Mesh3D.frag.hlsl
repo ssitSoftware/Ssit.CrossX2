@@ -40,7 +40,7 @@ struct LightingUniforms
     float4 spotPositionInvRadius[8];  // xyz = world position, w = 1 / radius
     float4 spotDirectionCosOuter[8];  // xyz = normalized direction, w = cos(outerAngle)
     float4 spotColorIntensity[8];     // rgb = color, a = intensity
-    float4 spotParams[8];             // x = 1 / (cos(innerAngle) - cos(outerAngle)), y = bulbRadius^2, zw unused
+    float4 spotParams[8];             // x = 1 / (cos(innerAngle) - cos(outerAngle)), y = bulbRadius^2, z = falloff exponent, w unused
     float4 globalColorIntensity[4];   // rgb = color, a = intensity
     float4 globalDirection[4];        // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
     float4 lightCounts;               // x = point count, y = spot count, z = global count, w unused
@@ -310,8 +310,9 @@ void ComputeLighting(float3 worldPosition, float3 normal, float3 geometricNormal
 
         float nDotL = max(dot(normal, -direction), 0.0);
 
-        float falloff = saturate(1.0 - distSq * invDist * invRadius);
-        float3 radiance = lights.spotColorIntensity[s].rgb * (lights.spotColorIntensity[s].a * falloff * falloff * spotFactor);
+        // (1 - dist / radius)^exponent. Kept above 0, because pow is undefined there for some exponents.
+        float falloff = pow(max(1.0 - distSq * invDist * invRadius, 1e-6), lights.spotParams[s].z);
+        float3 radiance = lights.spotColorIntensity[s].rgb * (lights.spotColorIntensity[s].a * falloff * spotFactor);
 
         if (s == shadowSpot)
         {

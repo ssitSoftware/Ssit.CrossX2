@@ -501,7 +501,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             uniforms.SpotPositionInvRadius[i] = new Vector4(spot.Position, 1f / MathF.Max(spot.Radius, 0.0001f));
             uniforms.SpotDirectionCosOuter[i] = new Vector4(direction, cosOuter);
             uniforms.SpotColorIntensity[i] = new Vector4(spot.Color.Rf, spot.Color.Gf, spot.Color.Bf, spot.Intensity);
-            uniforms.SpotParams[i] = new Vector4(1f / MathF.Max(cosInner - cosOuter, 0.0001f), spot.BulbRadius * spot.BulbRadius, 0f, 0f);
+            uniforms.SpotParams[i] = new Vector4(1f / MathF.Max(cosInner - cosOuter, 0.0001f), spot.BulbRadius * spot.BulbRadius, spot.Falloff, 0f);
         }
 
         var globalCount = Math.Min(lightingManager.GlobalLightsCount, ILightingManager.MaxGlobalLights);
@@ -599,7 +599,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         public LightArray SpotPositionInvRadius;   // xyz = world position, w = 1 / radius
         public LightArray SpotDirectionCosOuter;   // xyz = normalized direction, w = cos(outerAngle)
         public LightArray SpotColorIntensity;      // rgb = color, a = intensity
-        public LightArray SpotParams;              // x = 1 / (cos(innerAngle) - cos(outerAngle)), y = bulbRadius^2, zw unused
+        public LightArray SpotParams;              // x = 1 / (cos(innerAngle) - cos(outerAngle)), y = bulbRadius^2, z = falloff exponent, w unused
         public GlobalLightArray GlobalColorIntensity; // rgb = color, a = intensity
         public GlobalLightArray GlobalDirection;   // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
         public Vector4 LightCounts;                // x = point count, y = spot count, z = global count, w unused

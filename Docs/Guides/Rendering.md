@@ -207,6 +207,8 @@ renderer.LightingManager.SetShadowSettings(new ShadowSettings { Mode = ShadowLig
   radius to reach outside of the flashlight and the hand that holds it.
 - Everything in the cone can cast, also outside of the camera view. Draw it in the shadow pass when its shadow falls into
   the view.
+- `Falloff` of the light sets how it fades out with the distance (default 2). A flashlight held low falls on the far ground at
+  a low angle, so with less than 1 it stays visible there and the objects close to it are not too bright.
 - The narrower the cone, the sharper the shadows. Only the middle 160 degrees of a wider cone have shadows.
 
 `Samples/3D/SpotShadowsSample` shows both modes.
