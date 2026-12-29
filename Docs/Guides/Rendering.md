@@ -107,6 +107,11 @@ Highlights are seen from the camera set with `Set3DRendering` and are blocked by
 Textures without a specular map have no highlights, so existing content looks the same. Specular maps are loaded
 without alpha premultiplication.
 
+A glow map (`Name.glow.png` or `Name.glow_.png`, `TextureMaps.Glow`) is emissive on 3D geometry. The normal pass adds it to
+the lit color, so these parts stay bright in the dark and in shadows, and the glow pass draws only this map, blurred, as a
+halo around them. Black parts of the map don't glow. The normal pass adds it also when the glow pass is off. A render target
+glows with its own image, so nothing is added to it in the normal pass.
+
 ## Alpha cutoff
 
 `StateManager.SetAlphaCutoff` turns on the alpha test for 3D geometry: pixels with alpha (texture * vertex color) below

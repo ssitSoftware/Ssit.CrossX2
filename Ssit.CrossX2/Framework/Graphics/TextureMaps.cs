@@ -11,7 +11,7 @@ public enum TextureMaps
     /// </summary>
     Diffuse = 1,
     /// <summary>
-    /// Emissive parts rendered in the glow pass.
+    /// Emissive parts rendered in the glow pass. 3D geometry also adds them to its lit color in the normal pass.
     /// </summary>
     Glow = 2,
     /// <summary>

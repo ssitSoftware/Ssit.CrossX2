@@ -4,6 +4,7 @@
 // pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
 // Specular: Blinn-Phong highlights from the specular map in sampler 4 (RGB = specular color, A = glossiness); textures
 // without one get a 1x1 black map, so no highlights.
+// Glow: the glow map in sampler 5 is added on top, not darkened by the lights. Black without a glow map and in the glow pass.
 // Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Sampler 2 reads it with
 // depth comparison for filtering (PCF), sampler 3 plainly for the soft shadow blocker search (PCSS).
 
@@ -28,6 +29,8 @@ Texture2D<float> shadowDepthTex      : register(t3, space2);
 SamplerState shadowDepthSamp         : register(s3, space2);
 Texture2D<float4> specularTex        : register(t4, space2);
 SamplerState specularSamp            : register(s4, space2);
+Texture2D<float4> glowTex            : register(t5, space2);
+SamplerState glowSamp                : register(s5, space2);
 
 struct LightingUniforms
 {
@@ -321,11 +324,12 @@ float3 PerturbNormal(float3 worldNormal, float4 worldTangent, float3 mapSample)
 
 float4 fragmentMain(VertexOut input, bool isFrontFace : SV_IsFrontFace) : SV_Target0
 {
-    // Diffuse, normal and specular maps are always bound: the pipeline falls back to 1x1 white / flat / black textures.
+    // All maps are always bound: the pipeline falls back to 1x1 white (diffuse), flat (normal) or black (specular, glow) textures.
     // Sampled outside flow control so implicit-derivative sampling stays valid.
     float4 texColor = tex.Sample(samp, input.uv) * input.color;
     float3 normalSample = normalTex.Sample(normalSamp, input.uv).rgb;
     float4 specularSample = specularTex.Sample(specularSamp, input.uv);
+    float3 glow = glowTex.Sample(glowSamp, input.uv).rgb * input.color.rgb;
 
     // Derivatives for the shadow filter's receiver plane, outside flow control.
     float3 dPdx = ddx(input.worldPosition);
@@ -355,6 +359,9 @@ float4 fragmentMain(VertexOut input, bool isFrontFace : SV_IsFrontFace) : SV_Tar
 
     // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.
     float3 color = texColor.rgb * diffuseLight + specularSample.rgb * specularLight * texColor.a;
+
+    // Glow is emissive: the same at night as in the sun.
+    color += glow;
 
     return float4(color, texColor.a);
 }

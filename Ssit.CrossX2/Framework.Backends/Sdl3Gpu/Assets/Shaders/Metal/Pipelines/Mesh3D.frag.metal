@@ -7,6 +7,7 @@ using namespace metal;
 // pipelines bind the texture's normal map, the others (and textures without one) a flat 1x1 map that keeps the normal.
 // Specular: Blinn-Phong highlights from the specular map in texture 4 (RGB = specular color, A = glossiness); textures
 // without one get a 1x1 black map, so no highlights.
+// Glow: the glow map in texture 5 is added on top, not darkened by the lights. Black without a glow map and in the glow pass.
 // Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Texture/sampler 2 reads it
 // with depth comparison for filtering (PCF), texture/sampler 3 plainly for the soft shadow blocker search (PCSS).
 
@@ -298,16 +299,19 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
                               depth2d<float> shadowTex [[texture(2)]],
                               depth2d<float> shadowDepthTex [[texture(3)]],
                               texture2d<float> specularTex [[texture(4)]],
+                              texture2d<float> glowTex [[texture(5)]],
                               sampler samp [[sampler(0)]],
                               sampler normalSamp [[sampler(1)]],
                               sampler shadowSamp [[sampler(2)]],
                               sampler shadowDepthSamp [[sampler(3)]],
                               sampler specularSamp [[sampler(4)]],
+                              sampler glowSamp [[sampler(5)]],
                               constant LightingUniforms &lights [[buffer(0)]])
 {
-    // Diffuse, normal and specular maps are always bound: the pipeline falls back to 1x1 white / flat / black textures.
+    // All maps are always bound: the pipeline falls back to 1x1 white (diffuse), flat (normal) or black (specular, glow) textures.
     float4 texColor = tex.sample(samp, in.uv) * in.color;
     float4 specularSample = specularTex.sample(specularSamp, in.uv);
+    float3 glow = glowTex.sample(glowSamp, in.uv).rgb * in.color.rgb;
 
     // The back side (visible only with double-sided drawing) has the normals reversed.
     float side = frontFacing ? 1.0 : -1.0;
@@ -341,6 +345,9 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 
     // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.
     float3 color = texColor.rgb * diffuseLight + specularSample.rgb * specularLight * texColor.a;
+
+    // Glow is emissive: the same at night as in the sun.
+    color += glow;
 
     return float4(color, texColor.a);
 }

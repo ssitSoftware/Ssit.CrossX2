@@ -19,7 +19,8 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// <see cref="TextureMaps.Normal"/> map in the normal-mapped variants, otherwise a built-in 1x1 flat one (128, 128, 255)
 /// that leaves the vertex normal unchanged, and a specular map: the texture's <see cref="TextureMaps.Specular"/> map
 /// (Blinn-Phong highlights, viewed from the camera position derived from the view projection), otherwise a built-in
-/// 1x1 black one (no highlights). All variants share the Mesh3D fragment shader.
+/// 1x1 black one (no highlights). The texture's <see cref="TextureMaps.Glow"/> map is added on top of the lit color, so its
+/// parts are bright in the dark too; the glow pass draws only that map. All variants share the Mesh3D fragment shader.
 /// Depth test/write is on (depth buffer comes from the 3D render pass) and back faces are culled (front = CCW),
 /// unless the geometry is double-sided (<see cref="IStateManager.SetDoubleSided"/>, separate pipelines created on first use).
 /// The skinned variant (<see cref="SdlGpuSkinnedMesh3DPipeline"/>) shares everything but the vertex stage.
@@ -109,8 +110,9 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, _vertexShaderName, "vertexMain",
             SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: _skinned ? 2 : 1);
         // Sampler 0 = diffuse (or glow in the glow pass), sampler 1 = normal map, samplers 2 and 3 = shadow map
-        // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search), sampler 4 = specular map.
-        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 5, numUniformBuffers: 1);
+        // (2 with depth comparison for filtering, 3 plain for the soft shadow blocker search), sampler 4 = specular map,
+        // sampler 5 = glow map (black in the glow pass, where sampler 0 is the glow map).
+        SDL_GPUShader* fragmentShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, "Pipelines.Mesh3D.frag", "fragmentMain", SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_FRAGMENT, numSamplers: 6, numUniformBuffers: 1);
 
         if (vertexShader == null || fragmentShader == null)
             throw new InvalidOperationException($"Shader creation failed: {SDL_GetError()}");
@@ -237,6 +239,10 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                 globalColor = new Vector4(0f, 0f, 0f, 1f);
         }
 
+        // Outside the glow pass the glow map is added to the lit color. Textures that glow with their diffuse map (render
+        // targets, for example) are drawn as usual, because adding the same image again would only make them too bright.
+        var emissive = !glowPass && glow != diffuse ? glow : null;
+
         // In 3D mode the state transform is the world matrix (the camera is in ViewProjection).
         var world = _gpuRenderer.RenderStateProvider.Transform;
 
@@ -263,14 +269,15 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
         var shadowTexture = shadows.GetReceiverTexture();
 
-        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[5];
+        var samplerBindings = stackalloc SDL_GPUTextureSamplerBinding[6];
         samplerBindings[0] = new SDL_GPUTextureSamplerBinding { texture = texture, sampler = sampler };
         samplerBindings[1] = new SDL_GPUTextureSamplerBinding { texture = normalMap != null ? normalMap : _flatNormalTexture, sampler = sampler };
         // Always bound (a 1x1 stand-in without a valid shadow map); the shader samples it only when shadows are on.
         samplerBindings[2] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.CompareSampler };
         samplerBindings[3] = new SDL_GPUTextureSamplerBinding { texture = shadowTexture, sampler = shadows.DepthSampler };
         samplerBindings[4] = new SDL_GPUTextureSamplerBinding { texture = specularMap != null ? specularMap : _blackTexture, sampler = sampler };
-        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 5);
+        samplerBindings[5] = new SDL_GPUTextureSamplerBinding { texture = emissive != null ? emissive : _blackTexture, sampler = sampler };
+        SDL_BindGPUFragmentSamplers(renderPass, 0, samplerBindings, 6);
 
         // Glow is emissive: it must not be darkened by the scene lighting.
         var lightingUniforms = CreateLightingUniforms(useLighting: !glowPass);
