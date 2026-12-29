@@ -23,7 +23,7 @@ public interface ILightingManager
     /// </summary>
     ShadowSettings ShadowSettings { get; }
     /// <summary>
-    /// Configures shadow mapping (map size, covered distance, biases, softness, strength).
+    /// Configures shadow mapping (which light casts shadows, map size, covered distance, biases, softness, strength).
     /// Which geometry casts and receives shadows is set with <see cref="IStateManager.SetShadowMode"/>.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">A value in <paramref name="settings"/> is out of range.</exception>

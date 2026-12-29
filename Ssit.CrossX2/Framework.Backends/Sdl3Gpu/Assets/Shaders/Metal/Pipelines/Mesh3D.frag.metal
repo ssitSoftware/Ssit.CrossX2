@@ -8,7 +8,7 @@ using namespace metal;
 // Specular: Blinn-Phong highlights from the specular map in texture 4 (RGB = specular color, A = glossiness); textures
 // without one get a 1x1 black map, so no highlights.
 // Glow: the glow map in texture 5 is added on top, not darkened by the lights. Black without a glow map and in the glow pass.
-// Shadows: the shadow map darkens the shadow-casting global light when shadowParams.x is 1. Texture/sampler 2 reads it
+// Shadows: the shadow map darkens one light, a global one or a spotlight (shadowParams). Texture/sampler 2 reads it
 // with depth comparison for filtering (PCF), texture/sampler 3 plainly for the soft shadow blocker search (PCSS).
 
 struct VertexOut
@@ -34,9 +34,10 @@ struct LightingUniforms
     float4 globalDirection[4];        // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
     float4 lightCounts;               // x = point count, y = spot count, z = global count, w unused
     float4x4 shadowViewProjection;    // world -> shadow-casting light clip space
-    float4 shadowParams;              // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
-    float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
-    float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
+    float4 shadowParams;              // x = 0 shadows off / 1 from a global light / 2 from a spotlight, y = index of that light, z = 1 / map size, w = strength
+    float4 shadowBias;                // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused; other units for a spotlight, see computeShadow
+    float4 shadowFilter;              // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit (spotlight: * distance / world unit)
+    float4 shadowDepthTerms;          // spotlight only: map depth = x - y / distance, zw unused
     float4 cameraPosition;            // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic camera)
     float4 alphaTest;                 // x = alpha cutoff (0 = off), yzw unused
 };
@@ -61,28 +62,62 @@ static float computeShadow(float3 worldPosition, float3 geometricNormal, float2 
                            depth2d<float> shadowTex, sampler shadowSamp,
                            depth2d<float> shadowDepthTex, sampler shadowDepthSamp)
 {
+    // For a spotlight shadowBias is: x = normal offset / distance from the light, y = depth bias in world units, z = slope * distance.
+    bool spot = lights.shadowParams.x > 1.5;
+    float normalOffset = lights.shadowBias.x;
+
+    // The map of a spotlight is a perspective one: its texels get bigger with the distance from the light (clip w).
+    if (spot)
+    {
+        normalOffset *= max((lights.shadowViewProjection * float4(worldPosition, 1.0)).w, 0.0);
+    }
+
     // Look up slightly off the surface along its normal, against acne at grazing angles.
-    float3 position = worldPosition + geometricNormal * lights.shadowBias.x;
+    float3 position = worldPosition + geometricNormal * normalOffset;
     float4 lightClip = lights.shadowViewProjection * float4(position, 1.0);
+
+    // Behind the spotlight.
+    if (lightClip.w <= 1e-4)
+    {
+        return 1.0;
+    }
+
     float3 ndc = lightClip.xyz / lightClip.w;
 
     float2 uv = ndc.xy * float2(0.5, -0.5) + 0.5;
     float depth = ndc.z - lights.shadowBias.y;
+    float maxSlope = lights.shadowBias.z;
+    float penumbraScale = lights.shadowFilter.w;
+
+    // Depth in which the distance to the blockers is measured. The depth in a spotlight's map is not linear, so there it is
+    // the distance from the light.
+    float linearDepth = depth;
+
+    if (spot)
+    {
+        linearDepth = max(lightClip.w - lights.shadowBias.y, 1e-4);
+        depth = lights.shadowDepthTerms.x - lights.shadowDepthTerms.y / linearDepth;
+        maxSlope /= lightClip.w;
+        penumbraScale /= lightClip.w;
+    }
 
     // Receiver plane: how the surface's own light depth changes across the map. Each filter tap compares against the
     // surface depth at its own offset, so wide filters on tilted surfaces don't shadow the surface itself.
     // Taps compare with at most 1, the depth of an empty map: near the far end of the light's range the offset would
     // otherwise go past it and draw a dark line on the receiver with no caster around.
-    // The light projection is orthographic (w = 1), so world derivatives map linearly to (uv, depth) derivatives.
-    float3 dx = (lights.shadowViewProjection * float4(dPdx, 0.0)).xyz * float3(0.5, -0.5, 1.0);
-    float3 dy = (lights.shadowViewProjection * float4(dPdy, 0.0)).xyz * float3(0.5, -0.5, 1.0);
+    // A plane is a plane in the map also with a spotlight's perspective. The division by w (1 for global lights) is part of
+    // the derivatives.
+    float4 clipDx = lights.shadowViewProjection * float4(dPdx, 0.0);
+    float4 clipDy = lights.shadowViewProjection * float4(dPdy, 0.0);
+    float3 dx = (clipDx.xyz - ndc * clipDx.w) / lightClip.w * float3(0.5, -0.5, 1.0);
+    float3 dy = (clipDy.xyz - ndc * clipDy.w) / lightClip.w * float3(0.5, -0.5, 1.0);
     float det = dx.x * dy.y - dx.y * dy.x;
     float2 depthGradient = float2(0.0);
 
     if (abs(det) > 1e-14)
     {
         depthGradient = float2(dy.y * dx.z - dx.y * dy.z, dx.x * dy.z - dy.x * dx.z) / det;
-        depthGradient = clamp(depthGradient, float2(-lights.shadowBias.z), float2(lights.shadowBias.z));
+        depthGradient = clamp(depthGradient, float2(-maxSlope), float2(maxSlope));
     }
 
     // Outside the shadow map nothing is known about casters: lit.
@@ -111,7 +146,7 @@ static float computeShadow(float3 worldPosition, float3 geometricNormal, float2 
 
             if (storedDepth < min(depth + dot(offset, depthGradient), 1.0))
             {
-                blockerDepth += storedDepth;
+                blockerDepth += spot ? lights.shadowDepthTerms.y / (lights.shadowDepthTerms.x - storedDepth) : storedDepth;
                 blockers += 1.0;
             }
         }
@@ -124,7 +159,7 @@ static float computeShadow(float3 worldPosition, float3 geometricNormal, float2 
 
         // The farther the receiver is behind its blockers, the wider the penumbra (light size * distance).
         blockerDepth /= blockers;
-        radius = clamp(radius + (depth - blockerDepth) * lights.shadowFilter.w, lights.shadowFilter.y, lights.shadowFilter.z);
+        radius = clamp(radius + (linearDepth - blockerDepth) * penumbraScale, lights.shadowFilter.y, lights.shadowFilter.z);
     }
 
     // Filter: each tap is a hardware bilinear depth comparison, spread over the penumbra.
@@ -139,9 +174,13 @@ static float computeShadow(float3 worldPosition, float3 geometricNormal, float2 
 
     lit /= float(filterSamples);
 
-    // Fade out over the outer 10% of the map, so the shadowed area doesn't end in a hard line.
-    float edge = max(abs(ndc.x), abs(ndc.y));
-    lit = mix(lit, 1.0, saturate((edge - 0.9) * 10.0));
+    // Fade out over the outer 10% of the map, so the shadowed area doesn't end in a hard line. A spotlight's map ends
+    // outside of its cone, where there is no light.
+    if (!spot)
+    {
+        float edge = max(abs(ndc.x), abs(ndc.y));
+        lit = mix(lit, 1.0, saturate((edge - 0.9) * 10.0));
+    }
 
     return mix(1.0, lit, lights.shadowParams.w);
 }
@@ -178,9 +217,9 @@ static float specularTerm(float3 normal, float3 toLight, float3 toCamera, float 
 }
 
 // Light reaching the surface: diffuseLight (includes ambient) is multiplied by the surface color, specularLight by the
-// specular map color. shadow scales the light at index shadowLight (-1 = none).
+// specular map color. shadow scales the global light at index shadowLight or the spotlight at shadowSpot (-1 = none).
 static void computeLighting(float3 worldPosition, float3 normal, float3 toCamera, float shininess,
-                            float shadow, int shadowLight, constant LightingUniforms &lights,
+                            float shadow, int shadowLight, int shadowSpot, constant LightingUniforms &lights,
                             thread float3 &diffuseLight, thread float3 &specularLight)
 {
     diffuseLight = lights.ambient.rgb;
@@ -254,6 +293,11 @@ static void computeLighting(float3 worldPosition, float3 normal, float3 toCamera
 
         float falloff = saturate(1.0 - distSq * invDist * invRadius);
         float3 radiance = lights.spotColorIntensity[i].rgb * (lights.spotColorIntensity[i].a * falloff * falloff * spotFactor);
+
+        if (i == shadowSpot)
+        {
+            radiance *= shadow;
+        }
 
         diffuseLight += radiance * nDotL;
         specularLight += radiance * specularTerm(normal, -direction, toCamera, shininess, nDotL);
@@ -330,7 +374,9 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
     bool shadowsOn = lights.shadowParams.x > 0.5;
     float shadow = shadowsOn ? computeShadow(in.worldPosition, normalize(in.worldNormal) * side, in.position.xy, dPdx, dPdy,
                                              lights, shadowTex, shadowSamp, shadowDepthTex, shadowDepthSamp) : 1.0;
-    int shadowLight = shadowsOn ? int(lights.shadowParams.y) : -1;
+    bool spotShadows = lights.shadowParams.x > 1.5;
+    int shadowLight = shadowsOn && !spotShadows ? int(lights.shadowParams.y) : -1;
+    int shadowSpot = spotShadows ? int(lights.shadowParams.y) : -1;
 
     float3 toCamera = lights.cameraPosition.w > 0.5
         ? normalize(lights.cameraPosition.xyz - in.worldPosition)
@@ -341,7 +387,7 @@ fragment float4 fragmentMain(VertexOut in [[stage_in]],
 
     float3 diffuseLight;
     float3 specularLight;
-    computeLighting(in.worldPosition, normal, toCamera, shininess, shadow, shadowLight, lights, diffuseLight, specularLight);
+    computeLighting(in.worldPosition, normal, toCamera, shininess, shadow, shadowLight, shadowSpot, lights, diffuseLight, specularLight);
 
     // Highlights add on top of the surface color; scaled by alpha because the diffuse color is premultiplied.
     float3 color = texColor.rgb * diffuseLight + specularSample.rgb * specularLight * texColor.a;

@@ -80,7 +80,7 @@ internal unsafe class SdlGpuRenderer : IRenderer, StateManager.IUpdateHwModeHand
     public SDL_GPUTextureFormat DepthFormat { get; }
 
     /// <summary>
-    /// Shadow map of the first directional global light (see <see cref="ShadowMode"/>).
+    /// Shadow map of the shadow-casting light (see <see cref="ShadowLightMode"/>).
     /// </summary>
     public SdlGpuShadowMap Shadows { get; }
 

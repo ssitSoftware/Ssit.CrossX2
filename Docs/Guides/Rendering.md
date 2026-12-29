@@ -136,7 +136,8 @@ double-sided glTF materials). Both sides always cast shadows.
 
 ## Shadows
 
-3D geometry can cast and receive shadows from the first directional `GlobalLight` (one with a non-zero direction).
+3D geometry can cast and receive shadows from one light: the first directional `GlobalLight` (one with a non-zero
+direction), or the first `SpotLight3D` when `ShadowSettings.Mode` is `ShadowLightMode.Spot`.
 Shadows are rendered only where content asks for them: the code that draws a 3D scene runs a shadow pass for it
 through the state manager, then draws the scene again normally. UI and 2D drawing never take part.
 
@@ -164,21 +165,23 @@ void DrawScene(IRenderer renderer)
 ```
 
 - `BeginShadowPass` needs 3D rendering and fits the shadow map to the current camera, so call it after
-  `Set3DRendering` and after setting the lights. It returns false when there is nothing to do: no directional global
-  light, or the glow pass (shadows don't apply there). Then skip the casters and don't call `EndShadowPass`.
+  `Set3DRendering`, after setting the lights and the shadow settings. It returns false when there is nothing to do: no
+  light of the chosen kind, or the glow pass (shadows don't apply there). Then skip the casters and don't call `EndShadowPass`.
 - Between `BeginShadowPass` and `EndShadowPass` only 3D triangles with `ShadowMode.Cast` are drawn, as depth from the
   light. `Clear`, 2D drawing and other geometry are ignored. `renderer.RenderStateProvider.ShadowPass` is true there,
   so content can skip drawing anything that doesn't cast.
 - Receivers (`ShadowMode.Receive`) drawn after `EndShadowPass` are shadowed until the frame ends or the next shadow
-  pass starts. Only the light of the shadow-casting global light is blocked; ambient, point and spot lights are not.
+  pass starts. Only the light of the shadow-casting light is blocked; the other lights and the ambient light are not.
 - The shadow mode is render state, kept by `SaveState` / `RestoreState`; the shadow pass is not. `StateManager.Reset`
   ends a shadow pass that was left open.
 
 `ILightingManager.SetShadowSettings` configures the shadow map:
 
+- `Mode` - which light casts shadows: `ShadowLightMode.Directional` (default) or `ShadowLightMode.Spot`.
 - `MapSize` - texels per side (default 2048).
 - `Distance` - how far along the view the map reaches (default 30). Smaller is sharper; fit it to what the camera shows.
-- `CasterDistance` - how far beyond the covered area, towards the light, objects still cast into it.
+  Directional only.
+- `CasterDistance` - how far beyond the covered area, towards the light, objects still cast into it. Directional only.
 - `DepthBias`, `NormalBias` - raise them if lit surfaces show shadow speckles (acne), lower them if shadows detach
   from their casters.
 - `Filter` - `ShadowFilter.Soft` (default): soft shadows with contact hardening (PCSS), sharp where the caster
@@ -189,6 +192,24 @@ void DrawScene(IRenderer renderer)
 - `MaxFilterRadius` - largest blur radius in texels (Soft), also how far blockers are searched. Larger allows softer
   shadows but spreads the 32 filter samples thinner, which shows as fine noise.
 - `Strength` - 1 blocks the light completely, lower values give lighter shadows.
+
+With a spotlight the map covers the cone of the light, wherever the camera looks:
+
+```csharp
+renderer.LightingManager.SetSpotLights([
+    new SpotLight3D(position, direction, OuterAngle: 30f, InnerAngle: 15f, Radius: 9f, RgbaColor.White, 5f, BulbRadius: 0.3f)
+]);
+renderer.LightingManager.SetShadowSettings(new ShadowSettings { Mode = ShadowLightMode.Spot });
+```
+
+- Put the light that casts shadows first; the other spotlights have none.
+- What is closer to the light than `BulbRadius` casts no shadow, so a flashlight doesn't cover its own light. Set the
+  radius to reach outside of the flashlight and the hand that holds it.
+- Everything in the cone can cast, also outside of the camera view. Draw it in the shadow pass when its shadow falls into
+  the view.
+- The narrower the cone, the sharper the shadows. Only the middle 160 degrees of a wider cone have shadows.
+
+`Samples/3D/SpotShadowsSample` shows both modes.
 
 ## Changing vertex data
 

@@ -7,12 +7,14 @@ using static SDL.SDL3;
 namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics;
 
 /// <summary>
-/// Shadow map of the first directional global light: GPU resources, pass state and the light's view projection.
+/// Shadow map of the light chosen with <see cref="ShadowSettings.Mode"/>: GPU resources, pass state and the light's view
+/// projection.
 /// <para>
 /// Flow: content starts a shadow pass with <see cref="IStateManager.BeginShadowPass"/>, which calls <see cref="BeginPass"/>:
-/// an orthographic light projection is fitted around the current camera view (<see cref="LightViewProjection"/>) and
-/// shadow casters are drawn with it into the depth texture until <see cref="EndPass"/>. Receivers drawn after that, until
-/// the frame ends (<see cref="OnFrameEnd"/>) or the next pass begins, sample it (<see cref="TryGetReceiverUniforms"/>).
+/// an orthographic light projection is fitted around the current camera view, or a perspective one to the cone of the
+/// spotlight (<see cref="LightViewProjection"/>), and shadow casters are drawn with it into the depth texture until
+/// <see cref="EndPass"/>. Receivers drawn after that, until the frame ends (<see cref="OnFrameEnd"/>) or the next pass
+/// begins, sample it (<see cref="TryGetReceiverUniforms"/>).
 /// </para>
 /// </summary>
 internal sealed unsafe class SdlGpuShadowMap : IDisposable
@@ -24,6 +26,16 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
     // so grazing surfaces don't push the filter taps arbitrarily far back.
     private const float MaxReceiverSlope = 5.67f;
 
+    // Same for a spotlight (tan 87 deg). A light held by a person falls on the far ground at such low angles, so the limit
+    // for the sun would leave the ground there with shadows of its own.
+    private const float MaxSpotReceiverSlope = 19f;
+
+    // Widest half-angle of a spotlight's cone the map covers, in degrees: a perspective projection can't reach 90.
+    private const float MaxSpotAngle = 80f;
+
+    // Near plane of a spotlight without a bulb, as a part of the light's radius.
+    private const float SpotNearPlane = 0.01f;
+
     private readonly SDL_GPUDevice* _device;
 
     private SDL_GPUTexture* _texture;
@@ -33,8 +45,14 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
 
     private bool _clearPending;
 
+    // Directional light: size of a texel and depth of the map in world units.
     private float _texelWorldSize;
     private float _depthRange;
+
+    // Spotlight: size of a texel in world units at distance 1 from the light (it grows with the distance), and the terms
+    // of the projection: map depth = X - Y / distance.
+    private float _spotTexelSize;
+    private Vector2 _spotDepthTerms;
 
     public SdlGpuShadowMap(SDL_GPUDevice* device)
     {
@@ -73,15 +91,26 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
     public Matrix4x4 LightViewProjection { get; private set; }
 
     /// <summary>
+    /// True when casters in front of the light's near plane must be clipped away. For a spotlight they are around the bulb
+    /// (the flashlight itself, for example) and would cover the whole map. For the sun they are casters farther than
+    /// <see cref="ShadowSettings.CasterDistance"/>, which are flattened onto the near plane and still cast.
+    /// </summary>
+    public bool ClipsCasters => _settings.Mode == ShadowLightMode.Spot;
+
+    /// <summary>
     /// Settings the current shadow map was fitted with.
     /// </summary>
     private ShadowSettings _settings;
 
     /// <summary>
-    /// Index of the global light that casts shadows: the first one with a direction, or -1 when there is none.
+    /// Index of the light that casts shadows: the first global light with a direction, or the first 3D spotlight;
+    /// -1 when there is none.
     /// </summary>
-    public static int FindShadowLight(LightingManager lighting)
+    public static int FindShadowLight(LightingManager lighting, ShadowLightMode mode)
     {
+        if (mode == ShadowLightMode.Spot)
+            return lighting.SpotLights3DCount > 0 ? 0 : -1;
+
         var count = Math.Min(lighting.GlobalLightsCount, ILightingManager.MaxGlobalLights);
 
         for (var i = 0; i < count; i++)
@@ -95,24 +124,35 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
 
     /// <summary>
     /// Starts a shadow pass: (re)creates the map at the configured size and fits the light projection around the
-    /// camera view (<paramref name="cameraViewProjection"/>) up to <see cref="ShadowSettings.Distance"/>.
+    /// camera view (<paramref name="cameraViewProjection"/>) up to <see cref="ShadowSettings.Distance"/>, or to the cone of
+    /// the spotlight.
     /// </summary>
-    /// <returns>False when nothing can cast shadows (no directional global light, degenerate camera).</returns>
+    /// <returns>False when nothing can cast shadows (no light of the chosen kind, degenerate light or camera).</returns>
     public bool BeginPass(ShadowSettings settings, Matrix4x4 cameraViewProjection, LightingManager lighting)
     {
         // A new pass replaces the map, so receivers drawn from now on don't see the previous one.
         IsValid = false;
 
-        var lightIndex = FindShadowLight(lighting);
+        var lightIndex = FindShadowLight(lighting, settings.Mode);
 
         if (lightIndex < 0)
             return false;
 
         EnsureTexture(settings.MapSize);
 
-        if (!TryFitLightViewProjection(cameraViewProjection, lighting.GlobalLights[lightIndex].Direction, settings, Size,
-                out var lightViewProjection, out _texelWorldSize, out _depthRange))
+        Matrix4x4 lightViewProjection;
+
+        if (settings.Mode == ShadowLightMode.Spot)
+        {
+            if (!TryFitSpotViewProjection(lighting.SpotLights3D[lightIndex], settings, Size, out lightViewProjection,
+                    out _spotTexelSize, out _spotDepthTerms))
+                return false;
+        }
+        else if (!TryFitLightViewProjection(cameraViewProjection, lighting.GlobalLights[lightIndex].Direction, settings, Size,
+                     out lightViewProjection, out _texelWorldSize, out _depthRange))
+        {
             return false;
+        }
 
         LightViewProjection = lightViewProjection;
         _settings = settings;
@@ -169,16 +209,22 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
     /// </summary>
     /// <param name="lighting">Current lights; the shadow-casting one must still be among them.</param>
     /// <param name="viewProjection">World -> light clip space.</param>
-    /// <param name="parameters">x = 1 (enabled), y = index of the shadow-casting global light, z = 1 / map size, w = strength.</param>
+    /// <param name="parameters">x = 1 global light / 2 spotlight, y = index of the shadow-casting light among them, z = 1 / map size,
+    /// w = strength.</param>
     /// <param name="bias">x = normal offset in world units, y = depth bias in light depth units,
-    /// z = largest receiver depth slope across the map (light depth units per map width).</param>
+    /// z = largest receiver depth slope across the map (light depth units per map width).
+    /// For a spotlight: x = normal offset per unit of distance from the light, y = depth bias in world units,
+    /// z = largest slope multiplied by the distance.</param>
     /// <param name="filter">x = 1 soft (PCSS) / 0 fixed PCF, y = filter radius (texels), z = max filter radius (texels),
-    /// w = penumbra radius in texels per light depth unit between blocker and receiver.</param>
+    /// w = penumbra radius in texels per light depth unit between blocker and receiver. For a spotlight per world unit between
+    /// them, multiplied by the distance of the receiver from the light.</param>
+    /// <param name="depthTerms">Spotlight only: map depth = x - y / distance along the light's direction.</param>
     /// <returns>False when no shadow pass ended in this frame, or the shadow-casting light is gone.</returns>
     public bool TryGetReceiverUniforms(LightingManager lighting, out Matrix4x4 viewProjection, out Vector4 parameters, out Vector4 bias,
-        out Vector4 filter)
+        out Vector4 filter, out Vector4 depthTerms)
     {
-        var lightIndex = IsValid ? FindShadowLight(lighting) : -1;
+        var lightIndex = IsValid ? FindShadowLight(lighting, _settings.Mode) : -1;
+        depthTerms = Vector4.Zero;
 
         if (lightIndex < 0)
         {
@@ -189,20 +235,32 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
             return false;
         }
 
+        viewProjection = LightViewProjection;
+
+        // Penumbra width = blocker-receiver distance * tan(light angle); the filter radius is half of it.
+        var penumbraPerDistance = MathF.Tan(_settings.LightAngle * MathF.PI / 180f) * 0.5f;
+        var soft = _settings.Filter == ShadowFilter.Soft;
+        var maxFilterRadius = soft ? _settings.MaxFilterRadius : _settings.FilterRadius;
+
+        if (_settings.Mode == ShadowLightMode.Spot)
+        {
+            // World sizes on the map depend on the distance from the light, so the shader scales these by it.
+            parameters = new Vector4(2f, lightIndex, 1f / Size, _settings.Strength);
+            bias = new Vector4(_settings.NormalBias * _spotTexelSize, _settings.DepthBias,
+                MaxSpotReceiverSlope * _spotTexelSize * Size * _spotDepthTerms.Y, 0f);
+            filter = new Vector4(soft ? 1f : 0f, _settings.FilterRadius, maxFilterRadius, penumbraPerDistance / _spotTexelSize);
+            depthTerms = new Vector4(_spotDepthTerms, 0f, 0f);
+            return true;
+        }
+
         // The map covers 2 * radius world units across, and depth goes over _depthRange world units.
         var mapWorldSize = _texelWorldSize * Size;
 
-        viewProjection = LightViewProjection;
         parameters = new Vector4(1f, lightIndex, 1f / Size, _settings.Strength);
         bias = new Vector4(_settings.NormalBias * _texelWorldSize, _settings.DepthBias / _depthRange,
             MaxReceiverSlope * mapWorldSize / _depthRange, 0f);
 
-        // Penumbra width = blocker-receiver distance * tan(light angle); the filter radius is half of it.
-        var penumbraTexelsPerDepth = _depthRange * MathF.Tan(_settings.LightAngle * MathF.PI / 180f) * 0.5f / _texelWorldSize;
-        var soft = _settings.Filter == ShadowFilter.Soft;
-
-        filter = new Vector4(soft ? 1f : 0f, _settings.FilterRadius, soft ? _settings.MaxFilterRadius : _settings.FilterRadius,
-            penumbraTexelsPerDepth);
+        filter = new Vector4(soft ? 1f : 0f, _settings.FilterRadius, maxFilterRadius, _depthRange * penumbraPerDistance / _texelWorldSize);
         return true;
     }
 
@@ -356,6 +414,43 @@ internal sealed unsafe class SdlGpuShadowMap : IDisposable
 
         lightViewProjection = view * projection;
         texelWorldSize = 2f * radius / mapSize;
+        return true;
+    }
+
+    /// <summary>
+    /// Fits a perspective projection to the cone of a spotlight. The map depends only on the light, so it doesn't change when
+    /// the camera moves. It is a bit wider than the cone, so filtering at the edge of the cone stays inside the map.
+    /// </summary>
+    internal static bool TryFitSpotViewProjection(SpotLight3D light, ShadowSettings settings, int mapSize,
+        out Matrix4x4 lightViewProjection, out float texelSize, out Vector2 depthTerms)
+    {
+        lightViewProjection = Matrix4x4.Identity;
+        texelSize = 0f;
+        depthTerms = Vector2.Zero;
+
+        if (mapSize <= 0 || !(light.Radius > 0f) || !float.IsFinite(light.Radius) || !(light.OuterAngle > 0f))
+            return false;
+
+        var filterRadius = settings.Filter == ShadowFilter.Soft ? settings.MaxFilterRadius : settings.FilterRadius;
+        var coneSize = MathF.Max(1f - 2f * (filterRadius + settings.NormalBias + 1f) / mapSize, 0.5f);
+
+        // Half of the map's width at distance 1 from the light.
+        var halfSize = MathF.Tan(MathF.Min(light.OuterAngle, MaxSpotAngle) * MathF.PI / 180f) / coneSize;
+
+        // The light doesn't reach what is inside its bulb, so nothing there casts either.
+        var far = light.Radius;
+        var near = MathF.Min(MathF.Max(light.BulbRadius, far * SpotNearPlane), far * 0.5f);
+
+        // Same fallback as for the lighting itself.
+        var direction = light.Direction.LengthSquared() > 1e-8f ? Vector3.Normalize(light.Direction) : -Vector3.UnitY;
+        var up = MathF.Abs(direction.Y) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
+
+        var view = Matrix4x4.CreateLookAt(light.Position, light.Position + direction, up);
+        var projection = Matrix4x4.CreatePerspective(2f * near * halfSize, 2f * near * halfSize, near, far);
+
+        lightViewProjection = view * projection;
+        texelSize = 2f * halfSize / mapSize;
+        depthTerms = new Vector2(far, near * far) / (far - near);
         return true;
     }
 

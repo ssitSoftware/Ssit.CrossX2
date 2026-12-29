@@ -29,7 +29,7 @@ namespace Ssit.CrossX2.Framework.Backends.Sdl3Gpu.Graphics.Pipelines;
 /// ShadowDepth fragment shader, no color target) draws casters into the shadow map, with the light's view projection in
 /// the transform; it is created on first use. Casters with an alpha cutoff (<see cref="IStateManager.SetAlphaCutoff"/>) use
 /// a second variant with the ShadowDepthCutout fragment shader, which samples the diffuse texture. Otherwise the shadow map is bound to sampler 2 and geometry with
-/// <see cref="ShadowMode.Receive"/> gets the shadow uniforms, which darken the shadow-casting global light.
+/// <see cref="ShadowMode.Receive"/> gets the shadow uniforms, which darken the shadow-casting light.
 /// </para>
 /// </summary>
 internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
@@ -46,10 +46,9 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
     private readonly SDL_GPUPrimitiveType _primitiveType;
     private readonly string _vertexShaderName;
 
-    // Depth-only variant for the shadow pass, created when the first shadow caster is drawn with this pipeline.
-    private SDL_GPUGraphicsPipeline* _shadowPipeline;
-    // Same for casters with an alpha cutoff: samples the texture and drops the pixels below the cutoff.
-    private SDL_GPUGraphicsPipeline* _shadowCutoutPipeline;
+    // Depth-only variants for the shadow pass, created when the first shadow caster that needs them is drawn with this
+    // pipeline. See GetShadowPipeline for the index.
+    private readonly SDL_GPUGraphicsPipeline*[] _shadowPipelines = new SDL_GPUGraphicsPipeline*[4];
 
     private readonly SDL_GPUTexture* _whiteTexture;
     private readonly SDL_GPUTexture* _flatNormalTexture;
@@ -291,7 +290,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         if (!glowPass && lightingManager.LightingEnabled && (_gpuRenderer.RenderStateProvider.ShadowMode & ShadowMode.Receive) != 0)
         {
             shadows.TryGetReceiverUniforms(lightingManager, out lightingUniforms.ShadowViewProjection,
-                out lightingUniforms.ShadowParams, out lightingUniforms.ShadowBias, out lightingUniforms.ShadowFilter);
+                out lightingUniforms.ShadowParams, out lightingUniforms.ShadowBias, out lightingUniforms.ShadowFilter,
+                out lightingUniforms.ShadowDepthTerms);
         }
 
         SDL_PushGPUFragmentUniformData(commandBuffer, 0, (IntPtr)(&lightingUniforms), (uint)sizeof(LightingUniforms));
@@ -330,7 +330,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
 
         if (alphaCutoff > 0f)
         {
-            SDL_BindGPUGraphicsPipeline(renderPass, GetShadowPipeline(ref _shadowCutoutPipeline, cutout: true));
+            SDL_BindGPUGraphicsPipeline(renderPass, GetShadowPipeline(cutout: true));
 
             var diffuse = textures.Length > ISdlGpuPipeline.DiffuseTexture ? textures[ISdlGpuPipeline.DiffuseTexture] : null;
             var samplerBinding = new SDL_GPUTextureSamplerBinding
@@ -346,7 +346,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         }
         else
         {
-            SDL_BindGPUGraphicsPipeline(renderPass, GetShadowPipeline(ref _shadowPipeline, cutout: false));
+            SDL_BindGPUGraphicsPipeline(renderPass, GetShadowPipeline(cutout: false));
         }
 
         // Only the clip-space position matters for depth (and the vertex alpha for the cutoff); the rest just has to be a
@@ -362,10 +362,16 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         SDL_PushGPUVertexUniformData(commandBuffer, 0, (IntPtr)(&vertexUniforms), (uint)sizeof(VertexUniforms));
     }
 
-    private SDL_GPUGraphicsPipeline* GetShadowPipeline(ref SDL_GPUGraphicsPipeline* shadowPipeline, bool cutout)
+    /// <param name="cutout">True for casters with an alpha cutoff: samples the texture and drops the pixels below the cutoff.</param>
+    private SDL_GPUGraphicsPipeline* GetShadowPipeline(bool cutout)
     {
-        if (shadowPipeline != null)
-            return shadowPipeline;
+        var clipsCasters = _gpuRenderer.Shadows.ClipsCasters;
+        var index = (cutout ? 1 : 0) + (clipsCasters ? 2 : 0);
+
+        if (_shadowPipelines[index] != null)
+            return _shadowPipelines[index];
+
+        SDL_GPUGraphicsPipeline* shadowPipeline;
 
         SDL_GPUShader* vertexShader = GpuShader.CreateFromEmbeddedResource(_gpuRenderer, _vertexShaderName, "vertexMain",
             SDL_GPUShaderStage.SDL_GPU_SHADERSTAGE_VERTEX, numUniformBuffers: _skinned ? 2 : 1);
@@ -416,6 +422,8 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                         enable_depth_bias = true,
                         depth_bias_constant_factor = 1f,
                         depth_bias_slope_factor = 1.5f,
+                        // Without it casters in front of the near plane are flattened onto it instead of clipped.
+                        enable_depth_clip = clipsCasters,
                     },
                     depth_stencil_state = new SDL_GPUDepthStencilState
                     {
@@ -439,6 +447,7 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             if (shadowPipeline == null)
                 throw new InvalidOperationException($"SDL_CreateGPUGraphicsPipeline (shadow) failed: {SDL_GetError()}");
 
+            _shadowPipelines[index] = shadowPipeline;
             return shadowPipeline;
         }
         finally
@@ -559,16 +568,12 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
             _doubleSidedPipelines = null;
         }
 
-        if (_shadowPipeline != null)
+        for (var i = 0; i < _shadowPipelines.Length; i++)
         {
-            SDL_ReleaseGPUGraphicsPipeline(_device, _shadowPipeline);
-            _shadowPipeline = null;
-        }
+            if (_shadowPipelines[i] != null)
+                SDL_ReleaseGPUGraphicsPipeline(_device, _shadowPipelines[i]);
 
-        if (_shadowCutoutPipeline != null)
-        {
-            SDL_ReleaseGPUGraphicsPipeline(_device, _shadowCutoutPipeline);
-            _shadowCutoutPipeline = null;
+            _shadowPipelines[i] = null;
         }
     }
 
@@ -599,9 +604,10 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
         public GlobalLightArray GlobalDirection;   // xyz = normalized direction the light travels, w = 1 directional / 0 uniform
         public Vector4 LightCounts;                // x = point count, y = spot count, z = global count, w unused
         public Matrix4x4 ShadowViewProjection;     // world -> shadow-casting light clip space (row vectors, like the vertex transforms)
-        public Vector4 ShadowParams;               // x = 1 shadows on / 0 off, y = shadow-casting global light index, z = 1 / map size, w = strength
-        public Vector4 ShadowBias;                 // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused
-        public Vector4 ShadowFilter;               // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit
+        public Vector4 ShadowParams;               // x = 0 shadows off / 1 from a global light / 2 from a spotlight, y = index of that light, z = 1 / map size, w = strength
+        public Vector4 ShadowBias;                 // x = normal offset (world units), y = depth bias (light depth units), z = max receiver depth slope, w unused; other units for a spotlight
+        public Vector4 ShadowFilter;               // x = 1 soft (PCSS) / 0 PCF, y = filter radius, z = max filter radius (texels), w = penumbra texels per light depth unit (spotlight: * distance / world unit)
+        public Vector4 ShadowDepthTerms;           // spotlight only: map depth = x - y / distance, zw unused
         public Vector4 CameraPosition;             // xyz = camera position (w = 1), or direction towards the camera (w = 0, orthographic)
         public Vector4 AlphaTest;                  // x = alpha cutoff (0 = off), yzw unused
     }

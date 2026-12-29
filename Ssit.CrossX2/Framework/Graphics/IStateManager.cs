@@ -73,7 +73,7 @@ public interface IStateManager
     void Set3DRendering(Matrix4x4 viewProjectionMatrix);
     /// <summary>
     /// Sets whether 3D geometry drawn from now on casts and/or receives shadows (<see cref="ShadowMode.None"/> by default).
-    /// Shadows come from the first directional global light and are configured with
+    /// Shadows come from the light chosen with <see cref="Lighting.ShadowSettings.Mode"/> and are configured with
     /// <see cref="Lighting.ILightingManager.SetShadowSettings"/>. Casters are drawn into the shadow map between
     /// <see cref="BeginShadowPass"/> and <see cref="EndShadowPass"/>; receivers drawn after that sample it.
     /// </summary>
@@ -101,7 +101,7 @@ public interface IStateManager
     /// shadow pass starts. Call after <see cref="Set3DRendering"/> and after setting the lights; the shadow map is
     /// fitted to that camera.
     /// </summary>
-    /// <returns>False when there is nothing to render shadows for (no directional global light, or the glow pass,
+    /// <returns>False when there is nothing to render shadows for (no light of the chosen kind, or the glow pass,
     /// where shadows are not used): skip drawing the casters and don't call <see cref="EndShadowPass"/>.</returns>
     /// <exception cref="InvalidOperationException">3D rendering is not enabled, or a shadow pass is already started.</exception>
     bool BeginShadowPass();

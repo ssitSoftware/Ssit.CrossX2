@@ -2,12 +2,17 @@ namespace Ssit.CrossX2.Framework.Graphics.Lighting;
 
 /// <summary>
 /// Shadow map configuration, set with <see cref="ILightingManager.SetShadowSettings"/>.
-/// One shadow map is used, for the first directional <see cref="GlobalLight"/> (non-zero direction). It covers the
-/// part of the camera view up to <see cref="Distance"/>, so the smaller the distance, the sharper the shadows.
+/// One shadow map is used, for the light chosen with <see cref="Mode"/>: the first directional <see cref="GlobalLight"/>
+/// or the first <see cref="SpotLight3D"/>.
 /// Whether something casts or receives shadows is part of the render state (<see cref="IStateManager.SetShadowMode"/>).
 /// </summary>
 public record struct ShadowSettings()
 {
+    /// <summary>
+    /// Which light casts shadows: the first directional <see cref="GlobalLight"/> (default) or the first <see cref="SpotLight3D"/>.
+    /// </summary>
+    public ShadowLightMode Mode { get; init; } = ShadowLightMode.Directional;
+
     /// <summary>
     /// Width and height of the shadow map in texels, 256 to 8192. Larger is sharper, but costs memory and fill rate
     /// (2048 = 16 MB with a 32-bit depth format).
@@ -16,13 +21,16 @@ public record struct ShadowSettings()
 
     /// <summary>
     /// How far from the camera, in world units, the shadow map reaches along the view. Receivers farther away are
-    /// unshadowed; shadows fade out towards the edge of the covered area. Fit it to what the camera shows.
+    /// unshadowed; shadows fade out towards the edge of the covered area. The smaller the distance, the sharper the shadows,
+    /// so fit it to what the camera shows. Not used with <see cref="ShadowLightMode.Spot"/>: the map covers the light's cone.
     /// </summary>
     public float Distance { get; init; } = 30f;
 
     /// <summary>
     /// How far beyond the covered area, towards the light, objects still cast shadows into it (world units).
     /// Raise it when tall objects outside the view should still throw shadows onto the visible ground.
+    /// Not used with <see cref="ShadowLightMode.Spot"/>: everything in the light's cone casts, except for what is closer to
+    /// the light than its <see cref="SpotLight3D.BulbRadius"/> (or 1% of its radius).
     /// </summary>
     public float CasterDistance { get; init; } = 30f;
 
@@ -75,6 +83,8 @@ public record struct ShadowSettings()
     /// <exception cref="ArgumentOutOfRangeException">A value is out of range.</exception>
     public void Validate()
     {
+        if (!Enum.IsDefined(Mode))
+            throw new ArgumentOutOfRangeException(nameof(Mode), Mode, "Unknown shadow light mode.");
         if (MapSize < 256 || MapSize > 8192)
             throw new ArgumentOutOfRangeException(nameof(MapSize), MapSize, "Shadow map size must be in range 256 to 8192.");
         if (!(Distance > 0) || !float.IsFinite(Distance))
