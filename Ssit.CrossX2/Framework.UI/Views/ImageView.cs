@@ -10,6 +10,10 @@ public class ImageView: Background
     public RgbaColor? TintColor { get; set; }
     public ImageScalingMode? Scaling { get; set; }
     public ImageTransform? Transform { get; set; }
+
+    /// <summary>
+    /// Filter of the texture. Null = the one that is set now, by default <see cref="TextureFilter.Point"/>.
+    /// </summary>
     public TextureFilter? Filter { get; set; }
 
     /// <summary>

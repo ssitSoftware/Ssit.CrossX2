@@ -157,7 +157,18 @@ public class ImageViewHandler : BackgroundHandler<ImageView>
         var source = AttachedView.Source.SourceRect;
 
         CalculateTargetRects(texture.Resource, source, out var targetRect, out var sourceRect);
-        renderer.SpriteRenderer.Draw(texture.Resource, targetRect, sourceRect, null, 0, color, AttachedView.Transform ?? ImageTransform.None);
+        var transform = AttachedView.Transform ?? ImageTransform.None;
+
+        if (AttachedView.Filter is not { } filter)
+        {
+            renderer.SpriteRenderer.Draw(texture.Resource, targetRect, sourceRect, null, 0, color, transform);
+            return;
+        }
+
+        renderer.StateManager.SaveState();
+        renderer.StateManager.SetTextureFilter(filter);
+        renderer.SpriteRenderer.Draw(texture.Resource, targetRect, sourceRect, null, 0, color, transform);
+        renderer.StateManager.RestoreState();
     }
 
     private void CalculateTargetRects(ITexture texture, Rectangle? source, out RectangleF targetRect, out RectangleF sourceRect)
@@ -244,8 +255,9 @@ public class ImageViewHandler : BackgroundHandler<ImageView>
         float scaleX = targetSize.Width / size.Width;
         float scaleY = targetSize.Height / size.Height;
 
-        var offX = MathF.Max(0, -targetRect.X);
-        var offY = MathF.Max(0, -targetRect.Y);
+        // The part of the image that is cut off on the left and at the top. Not from targetRect, it is already clamped to 0.
+        var offX = MathF.Max(0, -pos.X);
+        var offY = MathF.Max(0, -pos.Y);
         
         sourceRect = new Rectangle( (int)(offX / scaleX), (int)(offY / scaleY), (int)(targetRect.Width / scaleX), (int)(targetRect.Height / scaleY));
 
