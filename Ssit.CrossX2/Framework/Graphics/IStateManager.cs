@@ -39,7 +39,8 @@ public interface IStateManager
     /// <param name="transform"></param>
     void Transform(Matrix4x4 transform);
     /// <summary>
-    /// Multiplies the current tint color by color.
+    /// Multiplies the current tint color by color. In 3D it multiplies the texture and the glow, but not the specular
+    /// highlights; they only fade with its alpha.
     /// </summary>
     void Tint(RgbaColor color);
     /// <summary>
@@ -68,6 +69,8 @@ public interface IStateManager
     /// Enables 3D rendering - sets the view projection matrix.
     /// The current transform is reset to identity and from now on acts as the world matrix: geometry is drawn with
     /// Transform * ViewProjection. Use <see cref="Transform"/> afterwards to place objects in the world.
+    /// The tint is reset to white, so the tint of the 2D view doesn't apply to the scene. Use <see cref="Tint"/> afterwards
+    /// to tint objects in it.
     /// </summary>
     /// <param name="viewProjectionMatrix">Matrix to use for 3D rendering as view projection transform.</param>
     void Set3DRendering(Matrix4x4 viewProjectionMatrix);

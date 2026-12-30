@@ -122,6 +122,8 @@ public class StateManager : IStateManager
         _state.Render3D = true;
         _state.Transform = Matrix4x4.Identity;
         _state.ViewProjection = viewProjectionMatrix;
+        // The tint of the 2D view (e.g. a fade) would make every mesh transparent on its own, not the whole scene.
+        _state.TintColor = RgbaColor.White;
 
         OnStateUpdated();
     }

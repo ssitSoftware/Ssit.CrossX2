@@ -23,7 +23,7 @@ public class ContentViewHandler<TContentView>(ViewHandler.CreateHandlerParameter
         var tint = state.TintColor;
         var clipRect = state.ClipRect;
 
-        // Hidden by a transition; 3D drawing doesn't use the tint, so it has to be skipped here.
+        // Hidden by a transition; 3D drawing starts without the tint, so it has to be skipped here.
         if (tint.A == 0 || !TryGetViewport(state, out var viewport))
             return;
 

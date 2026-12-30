@@ -240,6 +240,9 @@ internal unsafe class SdlGpuMesh3DPipeline : ISdlGpuPipeline
                 globalColor = new Vector4(0f, 0f, 0f, 1f);
         }
 
+        var tint = _gpuRenderer.RenderStateProvider.TintColor;
+        globalColor *= new Vector4(tint.Rf, tint.Gf, tint.Bf, tint.Af);
+
         // Outside the glow pass the glow map is added to the lit color. Textures that glow with their diffuse map (render
         // targets, for example) are drawn as usual, because adding the same image again would only make them too bright.
         var emissive = !glowPass && glow != diffuse ? glow : null;

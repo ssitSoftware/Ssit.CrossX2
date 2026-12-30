@@ -71,6 +71,19 @@ Render state includes texture filtering, blending, clipping, the viewport, tinti
 source leave it as it is. Use it for stains and marks on the ground: draw them right after the ground with lighting turned off.
 The ground under them is already lit and shadowed, so they are as well. In 3D it tests depth but doesn't write it.
 
+### Tint in 3D
+
+`Tint` works on 3D geometry too: it multiplies the texture and the glow map, so a gray tint darkens an object. Colors are
+premultiplied, so `RgbaColor.White * opacity` makes it transparent. Specular highlights only fade with the alpha of the tint.
+`Set3DRendering` resets the tint to white, so a fade of the 2D view doesn't apply to the scene. Set the tint after it.
+
+```csharp
+renderer.StateManager.SaveState();
+renderer.StateManager.Tint(new RgbaColor(77, 77, 77));
+renderer.DrawMesh(animator, world);
+renderer.StateManager.RestoreState();
+```
+
 ### Viewport
 
 `StateManager.SetViewport` limits drawing to a part of the render target, given in render target pixels; null goes back
