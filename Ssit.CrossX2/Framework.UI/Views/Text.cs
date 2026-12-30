@@ -3,6 +3,7 @@ namespace Ssit.CrossX2.Framework.UI.Views;
 /// <summary>
 /// Multiline text which wraps at word boundaries to the width of the view (minus padding).
 /// Give it a fixed or fill width; an auto height follows the wrapped lines. Explicit line breaks ('\n') are kept.
+/// <see cref="Label.WordWrap"/> turns the wrapping off.
 /// <para>
 /// With <see cref="Ssit.CrossX2.Framework.Graphics.ContentAlign.Justified"/> in <see cref="Label.TextAlign"/> the spaces
 /// of the wrapped lines are stretched so they fill the whole width of the text. The last line of a paragraph (before

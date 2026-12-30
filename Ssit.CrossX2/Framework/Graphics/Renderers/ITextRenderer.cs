@@ -37,6 +37,9 @@ public interface ITextRenderer
     /// <param name="outlineColor">The color to render the text outline. If null, no outline is rendered. Use for rendering multiline texts.</param>
     /// <param name="lineSpacing">Spacing between text lines. Default is 0.</param>
     /// <param name="context">Rendering context for rendering cache.</param>
+    /// <param name="wrapWidth">Width the text is wrapped to, in the units of <paramref name="position"/>. Null: the width of the
+    /// rectangle, <see cref="float.PositiveInfinity"/>: no wrapping. The text is always aligned to the rectangle.</param>
     void DrawText(IFont font, TextSource text, RectangleF position, ContentAlign align = ContentAlign.Left, float scale = 1, RgbaColor? color = null, 
-        TextSpacing spacing = TextSpacing.Normal, float paragraphSpacing = -1, RgbaColor? outlineColor = null, int lineSpacing = 0, TextRenderingContext context = null);
+        TextSpacing spacing = TextSpacing.Normal, float paragraphSpacing = -1, RgbaColor? outlineColor = null, int lineSpacing = 0, TextRenderingContext context = null,
+        float? wrapWidth = null);
 }

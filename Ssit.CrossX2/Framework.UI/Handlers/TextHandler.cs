@@ -98,9 +98,10 @@ public class TextHandler<TText>(ViewHandler.CreateHandlerParameters parameters, 
 
     /// <summary>
     /// Width of the text rectangle in font units (the glyph metrics are unscaled), rounded up so text measured to this
-    /// size doesn't wrap. 0 while the bounds aren't known.
+    /// size doesn't wrap. 0 while the bounds aren't known, <see cref="int.MaxValue"/> without <see cref="Label.WordWrap"/>.
     /// </summary>
-    private int WrapWidth => TextRenderingContext.GetWrapWidth(TextRectangle.Width, TextScale);
+    private int WrapWidth => TextRenderingContext.GetWrapWidth(
+        AttachedView.WordWrap ? TextRectangle.Width : float.PositiveInfinity, TextScale);
 
     private void CalculateLayout()
     {

@@ -33,7 +33,7 @@ public class TextRenderer(IRenderQueue renderQueue, IStateManager stateManager, 
 
     public void DrawText(IFont font, TextSource text, RectangleF position, ContentAlign align = ContentAlign.Left, float scale = 1,
         RgbaColor? color = null, TextSpacing spacing = TextSpacing.Normal, float paragraphSpacing = -1,
-        RgbaColor? outlineColor = null, int lineSpacing = 0, TextRenderingContext context = null)
+        RgbaColor? outlineColor = null, int lineSpacing = 0, TextRenderingContext context = null, float? wrapWidth = null)
     {
         if (font is not IGlyphFont glyphFont)
         {
@@ -51,7 +51,7 @@ public class TextRenderer(IRenderQueue renderQueue, IStateManager stateManager, 
         try
         {
             GlyphFontRenderer.RenderText(_quadsRenderer, glyphFont, text, position, align, scale, color ?? RgbaColor.White,
-                outlineColor ?? RgbaColor.Black, spacing, paragraphSpacing, lineSpacing, context);
+                outlineColor ?? RgbaColor.Black, spacing, paragraphSpacing, lineSpacing, context, wrapWidth);
         }
         finally
         {

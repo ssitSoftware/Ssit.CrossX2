@@ -264,7 +264,7 @@ Each built-in handler draws black in the glow pass unless a glow color is set, s
 | `Background` | Filled rectangle. Base class for most views. |
 | `Frame` | Background with a border (`FrameColor`, `FrameWidth`). |
 | `Container`, `VerticalStack`, `HorizontalStack` | Layout containers. |
-| `Label` | Text with font, alignment, outline, spacing and padding. Auto-sizes to its text. |
+| `Label` | Text with font, alignment, outline, spacing and padding. Auto-sizes to its text. With a fixed or fill width a longer text wraps, unless `WordWrap = false`. |
 | `BlinkingLabel` | Label that blinks (`VisibleTime`, `HiddenTime`). |
 | `MarkdownView` | Formatted text from a Markdown subset. |
 | `LabelButton`, `LabelButtonEx` | Text button. The `Ex` variant adds an animated focus bevel. |

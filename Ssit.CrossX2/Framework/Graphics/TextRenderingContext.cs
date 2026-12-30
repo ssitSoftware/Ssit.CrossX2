@@ -111,7 +111,7 @@ public class TextRenderingContext
     /// <summary>
     /// Tolerance for float noise when a width is rounded up (e.g. 58.00001 stays 58, not 59).
     /// </summary>
-    private const float RoundUpTolerance = 0.01f;
+    internal const float RoundUpTolerance = 0.01f;
 
     /// <summary>
     /// Width in screen pixels at the <paramref name="scale"/>, rounded up to a whole pixel.
@@ -121,11 +121,12 @@ public class TextRenderingContext
     /// <summary>
     /// Wrapping width in font units for an available width of <paramref name="pixelWidth"/> screen pixels drawn at the
     /// <paramref name="scale"/> - always rounded up (never down), so text measured with <see cref="GetPixelWidth"/>
-    /// fits back into the size it asked for and doesn't wrap.
+    /// fits back into the size it asked for and doesn't wrap. An infinite width gives <see cref="int.MaxValue"/> - no wrapping.
     /// </summary>
     public static int GetWrapWidth(float pixelWidth, float scale)
     {
         if (pixelWidth <= 0 || scale <= 0) return 0;
+        if (float.IsPositiveInfinity(pixelWidth)) return int.MaxValue;
         return RoundUpWidth(pixelWidth / scale);
     }
 

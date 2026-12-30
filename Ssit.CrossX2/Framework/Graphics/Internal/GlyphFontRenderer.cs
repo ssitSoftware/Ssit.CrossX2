@@ -58,7 +58,8 @@ internal static class GlyphFontRenderer
     }
 
     public static void RenderText(IQuadsRenderer quadsRenderer, IGlyphFont font, TextSource text, RectangleF target, ContentAlign align, float scale,
-        RgbaColor color, RgbaColor outlineColor, TextSpacing spacing, float paragraphSpacing, int lineSpacing, TextRenderingContext context)
+        RgbaColor color, RgbaColor outlineColor, TextSpacing spacing, float paragraphSpacing, int lineSpacing, TextRenderingContext context,
+        float? wrapWidth = null)
     {
         if (context is null)
         {
@@ -67,11 +68,11 @@ internal static class GlyphFontRenderer
         
         // Target is in screen pixels, the glyph metrics are in font units - rounded up, so a text measured to this size
         // (TextRenderingContext.GetPixelWidth) fits and doesn't wrap.
-        var wrapWidth = TextRenderingContext.GetWrapWidth(target.Width, scale);
+        var maxWidth = TextRenderingContext.GetWrapWidth(wrapWidth ?? target.Width, scale);
 
-        if (!context.IsValid(text, font, spacing, wrapWidth, lineSpacing))
+        if (!context.IsValid(text, font, spacing, maxWidth, lineSpacing))
         {
-            CalculateMultilineText(font, text, wrapWidth, spacing, paragraphSpacing, lineSpacing, context);
+            CalculateMultilineText(font, text, maxWidth, spacing, paragraphSpacing, lineSpacing, context);
         }
 
         var position = target.TopLeft;
@@ -143,6 +144,9 @@ internal static class GlyphFontRenderer
         paragraphSpacing = MathF.Max(paragraphSpacing, lineSpacing);
 
         var newLineSpacing = (float)lineSpacing;
+
+        // The tolerance RoundUpWidth took off - otherwise a text wider than a whole unit by less than it wouldn't fit its own width.
+        var fitWidth = maxWidth + TextRenderingContext.RoundUpTolerance;
         
         for (var idx = 0; idx < text.Length + 1; ++idx)
         {
@@ -151,7 +155,7 @@ internal static class GlyphFontRenderer
                 var width = MeasureWidth(font, new TextSource(text, start, idx - start), spacing);
 
                 // A line exactly as wide as the target fits.
-                if (width <= maxWidth)
+                if (width <= fitWidth)
                 {
                     var line = GetLine(text, start, idx - start, font, spacing);
                     line.Spacing = newLineSpacing;
@@ -191,7 +195,7 @@ internal static class GlyphFontRenderer
             if (IsBreakingSpace(font, text[idx]))
             {
                 var width = MeasureWidth(font, new TextSource(text, start, idx - start), spacing);
-                if (width <= maxWidth)
+                if (width <= fitWidth)
                 {
                     lastSmaller = idx;
                 }
