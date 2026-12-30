@@ -188,6 +188,10 @@ public class PointingDevicesBase: IPointingDevices, IInputHandler
     {
     }
 
+    public virtual void SetCursor(Stream image, int scale, Vector2 hotSpot)
+    {
+    }
+
     public void PushTransform(Matrix3x2 transform)
     {
         _hoverPositions.Push(HoverPosition);

@@ -208,6 +208,19 @@ A `Pointer` has:
 
 `LockMouseInWindow` grabs the mouse inside the window. `ShowHoverPointer` controls whether the OS cursor stays visible while hovering.
 
+### Cursor
+
+`SetCursor(Stream image, int scale, Vector2 hotSpot)` replaces the system cursor in the whole app. The system draws it, so it has no lag and ignores the scale and the effects of the render host. Call it once, for example in `IAppInitializer.Initialize`:
+
+```csharp
+using var image = filesProvider.Open("assets:/UI/Cursor.png");
+
+// 128 x 128 image of a 32 x 32 cursor that points with its middle.
+pointingDevices.SetCursor(image, scale: 4, hotSpot: new Vector2(64));
+```
+
+`scale` has to be a power of two. The smaller sizes are made from the image, and each screen gets the one that fits its density. On Android and iOS the method does nothing.
+
 ### Coordinate Transforms
 
 Positions start in window pixels. `PushTransform(Matrix3x2)` transforms every pointer and the hover position; `PopTransform()` restores them. Pushes nest, so always pair them:
