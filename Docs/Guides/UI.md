@@ -272,7 +272,7 @@ Each built-in handler draws black in the glow pass unless a glow color is set, s
 | `Button`, `ButtonEx` | Button that contains any views. |
 | `IconCheckBox` | Toggle shown with an image. |
 | `HorizontalSlider` | Integer slider bound to `SharedValue<int>`. |
-| `TextInput` | Editable text with native keyboard support. |
+| `TextInput` | Editable text with native keyboard support. `AllowedCharacters`, `UpperCase` and `MaxLength` limit what can be typed. `SelectAllOnActivate` selects the text when the editing starts. |
 | `FocusableContainer` | Container that can receive focus and forwards UI buttons to its children. |
 | `ScrollView` | Scrolls its content with touch or mouse drag, can follow focus, and supports auto-scroll. |
 | `ImageView`, `IconView`, `SpriteView`, `NinePatchCard` | Images, icons, animated sprites and nine-patch cards. |

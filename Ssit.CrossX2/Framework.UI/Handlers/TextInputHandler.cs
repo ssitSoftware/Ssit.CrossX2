@@ -27,6 +27,11 @@ public class TextInputHandler(
 
     public bool Enabled => AttachedView.Enabled?.Value ?? true;
 
+    /// <summary>
+    /// True while the text is being edited.
+    /// </summary>
+    public bool IsActive => _isActiveInput;
+
     private bool _isActiveInput;
     private bool _hovered;
     private bool _pushed;
@@ -121,8 +126,13 @@ public class TextInputHandler(
 
     private void Activate(Vector2 position)
     {
+        var wasActive = _isActiveInput;
         Activate();
-        
+
+        // The whole text stays selected after the click that starts the editing. The next ones move the cursor.
+        if (AttachedView.SelectAllOnActivate && !wasActive) return;
+        _selectionStart = -1;
+
         var posX = position.X - ScreenBounds.X;
         if (AttachedView.Padding?.Left.HasValue ?? false)
         {
@@ -156,6 +166,7 @@ public class TextInputHandler(
         }
 
         _cursorPosition = _currentText.Length;
+        _selectionStart = AttachedView.SelectAllOnActivate && _currentText.Length > 0 ? 0 : -1;
         _isActiveInput = true;
         
         _currentTextInput = nativeTextInputService.AllocateTextInput(this, InputType.Text);
@@ -204,6 +215,7 @@ public class TextInputHandler(
             _cursorPosition = _currentText?.Length ?? 0;
         }
 
+        _selectionStart = -1;
         _isActiveInput = false;
     }
 
@@ -540,8 +552,17 @@ public class TextInputHandler(
 
     public void OnTextInput(string text)
     {
+        text = FilterText(text);
+        // Nothing to type, so the selected text stays too.
+        if (text.Length == 0) return;
+
         DeleteSelectionText();
-        
+
+        if (AttachedView.MaxLength is { } maxLength)
+        {
+            text = text.Substring(0, Math.Clamp(maxLength - _currentText.Length, 0, text.Length));
+        }
+
         var beforeCursor = _currentText.Substring(0, _cursorPosition);
         var afterCursor = _currentText.Substring(_cursorPosition);
         
@@ -552,6 +573,19 @@ public class TextInputHandler(
         {
             AttachedView.Text?.SetText(_currentText);
         }
+    }
+
+    /// <summary>
+    /// The typed text as the view allows it, see <see cref="TextInput.UpperCase"/> and <see cref="TextInput.AllowedCharacters"/>.
+    /// </summary>
+    private string FilterText(string text)
+    {
+        if (AttachedView.UpperCase)
+        {
+            text = text.ToUpperInvariant();
+        }
+
+        return AttachedView.AllowedCharacters is { } allowed ? string.Concat(text.Where(allowed.Contains)) : text;
     }
 
     public void OnTextInputClosed() => Deactivate();

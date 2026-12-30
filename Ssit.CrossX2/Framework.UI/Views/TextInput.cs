@@ -12,6 +12,27 @@ public class TextInput: View, IFocusableView
     public SharedString Placeholder { get; set; }
     
     public InputType? InputType { get; set; }
+
+    /// <summary>
+    /// Characters that can be typed, for example "0123456789". The others are ignored. Any can be typed when it is null.
+    /// With <see cref="UpperCase"/> the upper case ones are enough.
+    /// </summary>
+    public string AllowedCharacters { get; set; }
+
+    /// <summary>
+    /// Changes the typed letters to upper case.
+    /// </summary>
+    public bool UpperCase { get; set; }
+
+    /// <summary>
+    /// How long the text can be when it is typed. No limit when it is null.
+    /// </summary>
+    public int? MaxLength { get; set; }
+
+    /// <summary>
+    /// Selects the whole text when the editing starts, so the first typed character replaces it.
+    /// </summary>
+    public bool SelectAllOnActivate { get; set; }
     
     public Thickness? Padding { get; set; }
     

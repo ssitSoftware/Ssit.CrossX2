@@ -160,6 +160,11 @@ internal static class AppRunnerSdl
             .WithInstance(handles)
             .WithPostBuildDelegate<IActionScheduler>(scheduler => appWindowManager.Initialize(scheduler));
 
+#if !ANDROID && !IOS
+        // The mobile platforms register their own ones.
+        builder.WithSingleton<INativeTextInputService, SdlNativeTextInputService>().As<IInternalTextInputService>();
+#endif
+
         appInitializer.RegisterServices(builder);
         var services = builder.Build();
 
