@@ -87,58 +87,60 @@ internal sealed class InputProcessor: IInputContext
     
     public void Process()
     {
-        var page = _navigation.CurrentPage;
+        var page = _navigation.ActivePage;
         if (page is null)
             return;
         
         if (Check(GetUiButtonLeft(), Left))
         {
             OnUiButton(page, UiButton.Left);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (Check(GetUiButtonRight(), Right))
         {
             OnUiButton(page, UiButton.Right);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (Check(GetUiButtonUp(), Up))
         {
             OnUiButton(page, UiButton.Up);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (Check(GetUiButtonDown(), Down))
         {
             OnUiButton(page, UiButton.Down);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (GetUiButtonSelect())
         {
             OnUiButton(page, UiButton.Select);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
         
         if (GetUiButtonMenu())
         {
             OnUiButton(page, UiButton.Menu);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (GetUiButtonMenuOrBack())
         {
             OnUiButton(page, UiButton.MenuOrBack);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
 
         if (GetUiButtonBack())
         {
             OnUiButton(page, UiButton.Back);
-            if (page != _navigation.CurrentPage) return;
+            if (page != _navigation.ActivePage) return;
         }
         
+        ReleasePointersBelow(page);
+
         _inputConsumers.Clear();
         PrepareInputConsumers(page.RootHandler);
 
@@ -192,6 +194,25 @@ internal sealed class InputProcessor: IInputContext
         finally
         {
             _pointingDevices.PopTransform();
+        }
+    }
+
+    /// <summary>
+    /// For the page below a popup there are no pointers, so nothing stays hovered or pressed on it.
+    /// </summary>
+    private void ReleasePointersBelow(IPage activePage)
+    {
+        var page = _navigation.CurrentPage;
+        if (page is null || page == activePage)
+            return;
+
+        _inputConsumers.Clear();
+        PrepareInputConsumers(page.RootHandler);
+
+        foreach (var consumer in _inputConsumers)
+        {
+            consumer.ProcessHover(null, null, this);
+            consumer.ProcessInput([], this);
         }
     }
 

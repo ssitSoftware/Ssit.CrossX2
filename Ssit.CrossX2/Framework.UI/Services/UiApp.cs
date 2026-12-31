@@ -52,6 +52,7 @@ internal class UiApp(IIoCContainer services, IUiActionDispatcher iUiActionDispat
             {
                 Navigation.CurrentPage?.RecalculateLayout();
                 Navigation.CurrentPage?.Update(0);
+                Navigation.Popups.RecalculateLayout();
                 
                 _uiActionDispatcher.Dispatch();
                 Navigation.Update(0);
@@ -87,6 +88,8 @@ internal class UiApp(IIoCContainer services, IUiActionDispatcher iUiActionDispat
         {
             Navigation.PreviousPage.Draw(renderer);
         }
+
+        Navigation.Popups.Draw(renderer);
     }
 
     public void SetBounds(RectangleF bounds, float scale)
@@ -96,6 +99,7 @@ internal class UiApp(IIoCContainer services, IUiActionDispatcher iUiActionDispat
         
         Navigation.PreviousPage?.SetBounds(bounds, scale);
         Navigation.CurrentPage?.SetBounds(bounds, scale);
+        Navigation.Popups.SetBounds(bounds, scale);
     }
 
     public void Dispose()

@@ -31,11 +31,26 @@ internal class Navigation: INavigation, IDisposable
     public IPage PreviousPage { get; private set; }
     public IPage CurrentPage { get; private set; }
     public bool PreviousPageOnTop { get; private set; }
+
+    /// <summary>
+    /// Page that gets the input: the open popup, or the current page when there is no popup.
+    /// </summary>
+    public IPage ActivePage => Popups.OpenPage ?? CurrentPage;
+
+    /// <summary>
+    /// Popups, drawn over the pages.
+    /// </summary>
+    public PopupLayer Popups { get; } = new();
     
     public int NavigationStackCount => _navigationStack.Count;
     public bool ParallelTransitions { get; set; }
     public bool IsOnTop(object vmOrPage)
     {
+        if (Popups.OpenPage is { } popup)
+        {
+            return ReferenceEquals(popup.ViewModel, vmOrPage) || ReferenceEquals(popup, vmOrPage);
+        }
+
         var top = _navigationStack.Peek();
         if (top != null)
         {
@@ -59,6 +74,8 @@ internal class Navigation: INavigation, IDisposable
         if (types.Length == 0)
             throw new InvalidOperationException();
         
+        Popups.Close();
+
         foreach (var data in _navigationStack)
         {
             if (data.ViewModel is IDisposable disposable)
@@ -144,6 +161,9 @@ internal class Navigation: INavigation, IDisposable
 
     public void NavigateTo<TViewModel>(object parameter, bool skipTransition, bool playSound) where TViewModel : class
     {
+        // First, because it gives the focus back to the current page, and the focus is stored below.
+        Popups.Close();
+
         if (_navigationStack.Count > 0)
         {
             var data = _navigationStack.Peek();
@@ -172,6 +192,8 @@ internal class Navigation: INavigation, IDisposable
         {
             throw new InvalidOperationException("Cannot navigate back when the navigation stack is empty.");
         }
+
+        Popups.Close();
 
         var oldData = _navigationStack.Pop();
 
@@ -216,6 +238,8 @@ internal class Navigation: INavigation, IDisposable
             throw new InvalidOperationException("Cannot navigate back when the navigation stack is empty.");
         }
         
+        Popups.Close();
+
         var oldData = _navigationStack.Pop();
         
         if (oldData.ViewModel is IDisposable disposable2)
@@ -254,6 +278,25 @@ internal class Navigation: INavigation, IDisposable
         UpdateSharedInstances();
         
         _sounds[UiSounds.NavigateBackSound].PlayOnce();
+    }
+
+    public void ShowPopup<TViewModel>(object parameter, bool navigationSound) where TViewModel : class
+    {
+        var vm = _iocContainer.IoCConstruct<TViewModel>(parameter);
+        Popups.Show(InitializePage(vm, null), CurrentPage);
+
+        if (navigationSound)
+        {
+            _sounds[UiSounds.NavigateToSound]?.PlayOnce();
+        }
+    }
+
+    public void ClosePopup()
+    {
+        if (Popups.Close())
+        {
+            _sounds[UiSounds.NavigateBackSound]?.PlayOnce();
+        }
     }
 
     /// <summary>
@@ -360,6 +403,8 @@ internal class Navigation: INavigation, IDisposable
             CurrentPage?.Update(dt);
         }
 
+        Popups.Update(dt);
+
         if (PreviousPage is null && _objectsToDisposeOnTransitionFinished.Count > 0)
         {
             foreach (var disposable in _objectsToDisposeOnTransitionFinished)
@@ -372,6 +417,7 @@ internal class Navigation: INavigation, IDisposable
 
     public void Dispose()
     {
+        Popups.Dispose();
         PreviousPage?.Dispose();
         CurrentPage?.Dispose();
         

@@ -133,7 +133,9 @@ Inject `INavigation` into view models.
 | `NavigateBackTo<TViewModel>()` | Pops until that view model type is on top. |
 | `ClearNavigateTo<TViewModel>(parameter)` | Replaces the whole stack with one page, without a sound. |
 | `ClearNavigateToSerie(params Type[])` | Replaces the stack with several view models, showing the last. |
-| `IsOnTop(vmOrPage)` | Checks whether a view model or page is current. |
+| `ShowPopup<TViewModel>(parameter, navigationSound)` | Shows a page over the current one; see [Popups](#popups). |
+| `ClosePopup()` | Closes the open popup. Does nothing when there is none. |
+| `IsOnTop(vmOrPage)` | Checks whether a view model or page is the one the user interacts with: the open popup, or the current page. |
 | `NavigationStackCount` | Number of entries in the stack. |
 | `ParallelTransitions` | Animates the outgoing and incoming pages together instead of one after the other. |
 
@@ -143,6 +145,20 @@ Parameters are passed into the view model's constructor:
 navigation.NavigateTo<LevelViewModel>(levelInfo);
 
 public sealed class LevelViewModel(LevelInfo level, INavigation navigation) { /* ... */ }
+```
+
+### Popups
+
+`ShowPopup` shows a page over the current one, for example a message box. The popup is a regular `Page<TViewModel>`, mapped like the others, and it draws its own shade over the page below.
+
+- The page below stays on the screen and is still updated, so pause a running game yourself. It gets no input, and its focused element loses the focus until the popup is closed.
+- A popup is not on the navigation stack. Every navigation, also `NavigateBack`, closes it and then navigates from the page below. To only close it, call `ClosePopup`.
+- Only one popup is open at a time. Showing another one closes the first.
+- Its transitions are `NavigateTo` when it opens and `NavigateBackFrom` when it closes, with its own `TransitionTime`.
+- `IDisposable` view models are disposed when the closing transition ends.
+
+```csharp
+navigation.ShowPopup<MessageBoxViewModel>(new MessageBoxViewModel.Parameters { Text = "Exit?", OnYes = Exit });
 ```
 
 ## Layout
