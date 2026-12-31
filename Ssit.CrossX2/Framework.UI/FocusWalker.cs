@@ -78,7 +78,7 @@ internal class FocusWalker(IPage page)
                 break;
         }
 
-        var newFocusable = FindClosestFocusable(bounds);
+        var newFocusable = FindClosestFocusable(bounds, direction, current.ScreenBounds);
 
         if (newFocusable is null && page.FocusNavigationMode.HasFlag(FocusNavigationMode.Wrap))
         {
@@ -106,18 +106,37 @@ internal class FocusWalker(IPage page)
         return false;
     }
 
-    private IFocusable FindClosestFocusable(RectangleF bounds)
+    private IFocusable FindClosestFocusable(RectangleF bounds, FocusDirection direction, RectangleF currentBounds)
     {
         _buffer.Clear();
         FillWithFocusables(page.RootHandler, _buffer, bounds);
 
+        // Horizontal navigation should first stay in the current virtual row. Without this, a cursor Y kept from a previous
+        // vertical move can make a same-row button lose to a visually unrelated element.
+        if (direction is FocusDirection.Left or FocusDirection.Right &&
+            FindClosestFocusable(focusable => IsInVirtualRow(focusable.ScreenBounds, currentBounds)) is { } rowFocusable)
+        {
+            return rowFocusable;
+        }
+
+        if (direction is FocusDirection.Up or FocusDirection.Down &&
+            FindClosestFocusable(focusable => IsInVirtualColumn(focusable.ScreenBounds, currentBounds)) is { } columnFocusable)
+        {
+            return columnFocusable;
+        }
+
+        return FindClosestFocusable(_ => true);
+    }
+
+    private IFocusable FindClosestFocusable(Func<IFocusable, bool> predicate)
+    {
         IFocusable result = null;
         var minDistance = float.MaxValue;
         var minCenterDistance = float.MaxValue;
 
         foreach (var focusable in _buffer)
         {
-            if (!IsNavigable(focusable))
+            if (!IsNavigable(focusable) || !predicate(focusable))
                 continue;
 
             // Distance to the nearest point of the element, not to its center - otherwise a wide element right next
@@ -173,6 +192,12 @@ internal class FocusWalker(IPage page)
 
         return result;
     }
+
+    private static bool IsInVirtualRow(RectangleF candidate, RectangleF current) =>
+        candidate.Center.Y >= current.Y && candidate.Center.Y <= current.Bottom;
+
+    private static bool IsInVirtualColumn(RectangleF candidate, RectangleF current) =>
+        candidate.Center.X >= current.X && candidate.Center.X <= current.Right;
 
     private static bool IsNavigable(IFocusable focusable) =>
         focusable.Enabled && !focusable.SkipNavigation && !string.IsNullOrWhiteSpace(focusable.UniqueId);
