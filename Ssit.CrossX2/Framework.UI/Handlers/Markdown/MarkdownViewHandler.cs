@@ -136,8 +136,15 @@ public class MarkdownViewHandler<TMarkdownView> : BackgroundHandler<TMarkdownVie
         var isRight     = (align & ContentAlign.Right)     == ContentAlign.Right;
         var isCenter    = (align & ContentAlign.Center)    == ContentAlign.Center;
 
+        var defaultFilter = renderer.RenderStateProvider.TextureFilter;
+        renderer.StateManager.SaveState();
+
         foreach (var line in _layoutLines)
         {
+            // Lines scrolled out of view would only slow down the drawing of a long text.
+            if (!renderer.RenderStateProvider.IsVisible(GetDrawnArea(line, originX, originY, contentWidth)))
+                continue;
+
             // Horizontal offset for this line
             float lineOffsetX;
             if (isJustified && !line.IsLastInBlock && line.Pieces.Count > 1)
@@ -157,6 +164,8 @@ public class MarkdownViewHandler<TMarkdownView> : BackgroundHandler<TMarkdownVie
             {
                 var piece = line.Pieces[pi];
                 var pieceX = piece.X + lineOffsetX + pi * justifiedGap;
+
+                renderer.StateManager.SetTextureFilter(GetTextureFilter(piece, defaultFilter));
 
                 if (piece.Texture != null)
                 {
@@ -181,7 +190,31 @@ public class MarkdownViewHandler<TMarkdownView> : BackgroundHandler<TMarkdownVie
                 }
             }
         }
+
+        renderer.StateManager.RestoreState();
     }
+
+    /// <summary>
+    /// Area of the whole line. It is bigger than the line, because outlines and inline images can stick out of it.
+    /// </summary>
+    private static RectangleF GetDrawnArea(LayoutLine line, float originX, float originY, float width)
+    {
+        var height = line.Height;
+
+        foreach (var piece in line.Pieces)
+        {
+            height = MathF.Max(height, piece.TextureSize.Height);
+        }
+
+        return new RectangleF(originX, originY + line.Y, width, line.Height).Inflate(line.Width, height);
+    }
+
+    /// <summary>
+    /// Every change of the filter flushes the render queue. The text renderer needs the linear one for scaled smooth fonts and sets it
+    /// back after each text, so it is set here once for all the words. At 1:1 both filters give the same glyphs.
+    /// </summary>
+    private static TextureFilter GetTextureFilter(LayoutPiece piece, TextureFilter defaultFilter) =>
+        piece.Font is IGlyphFont { Antialiased: true } ? TextureFilter.Linear : defaultFilter;
 
     protected override void OnDispose(bool disposing)
     {

@@ -7,6 +7,34 @@ public static class RenderStateProviderExtensions
     private const float ParallelEpsilon = 1e-6f;
 
     /// <summary>
+    /// Checks whether any part of a 2D rectangle can be seen inside the clip rectangle, so content outside of it doesn't have to be
+    /// drawn. Always true when drawing is not clipped.
+    /// </summary>
+    /// <param name="stateProvider">Current render state.</param>
+    /// <param name="rectangle">Rectangle in the current drawing coordinates, before the transform.</param>
+    public static bool IsVisible(this IRenderStateProvider stateProvider, RectangleF rectangle)
+    {
+        if (stateProvider.ClipRect is not { } clipRect)
+            return true;
+
+        // The clip rectangle is in render target pixels, drawing is relative to the viewport.
+        return clipRect.IsIntersecting(GetBounds(rectangle, stateProvider.Transform).Offset(stateProvider.Viewport.TopLeft));
+    }
+
+    private static RectangleF GetBounds(RectangleF rectangle, Matrix4x4 transform)
+    {
+        var topLeft = Vector2.Transform(rectangle.TopLeft, transform);
+        var topRight = Vector2.Transform(rectangle.TopRight, transform);
+        var bottomLeft = Vector2.Transform(rectangle.BottomLeft, transform);
+        var bottomRight = Vector2.Transform(rectangle.BottomRight, transform);
+
+        var min = Vector2.Min(Vector2.Min(topLeft, topRight), Vector2.Min(bottomLeft, bottomRight));
+        var max = Vector2.Max(Vector2.Max(topLeft, topRight), Vector2.Max(bottomLeft, bottomRight));
+
+        return new RectangleF(min.X, min.Y, max.X - min.X, max.Y - min.Y);
+    }
+
+    /// <summary>
     /// Converts a point in normalized device coordinates to the world-space point on the ground plane (Y = 0)
     /// that the camera (<see cref="IRenderStateProvider.ViewProjection"/>) sees at that position.
     /// Works for perspective and orthographic cameras.
