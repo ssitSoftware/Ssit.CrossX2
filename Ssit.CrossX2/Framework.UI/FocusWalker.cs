@@ -196,8 +196,12 @@ internal class FocusWalker(IPage page)
     private static bool IsInVirtualRow(RectangleF candidate, RectangleF current) =>
         candidate.Center.Y >= current.Y && candidate.Center.Y <= current.Bottom;
 
+    /// <summary>
+    /// Whether any part of the candidate is above or below the current element. Not only its center - otherwise an element
+    /// as wide as a few elements in the row above it is skipped, because its center is under only one of them, or between them.
+    /// </summary>
     private static bool IsInVirtualColumn(RectangleF candidate, RectangleF current) =>
-        candidate.Center.X >= current.X && candidate.Center.X <= current.Right;
+        candidate.Right > current.X && candidate.X < current.Right;
 
     private static bool IsNavigable(IFocusable focusable) =>
         focusable.Enabled && !focusable.SkipNavigation && !string.IsNullOrWhiteSpace(focusable.UniqueId);

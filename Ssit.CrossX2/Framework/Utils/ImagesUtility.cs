@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SkiaSharp;
 
 namespace Ssit.CrossX2.Framework.Utils;
@@ -114,17 +115,33 @@ public static class ImagesUtility
         return indices;
     }
 
+    /// <summary>
+    /// Encodes the pixels as a PNG image.
+    /// </summary>
     public static Stream GetStream(RgbaColor[,] colors)
     {
         using var bitmap = new SKBitmap(colors.GetLength(0), colors.GetLength(1));
+        CopyPixels(ToBytes(colors), bitmap);
 
-        var bytes = new byte[colors.GetLength(0) * colors.GetLength(1) * 4];
-        
-        var stride = bitmap.Width * 4;
+        var memoryStream = new MemoryStream();
+        bitmap.Encode(memoryStream, SKEncodedImageFormat.Png, 100);
+        memoryStream.Seek(0, SeekOrigin.Begin);
+        return memoryStream;
+    }
 
-        var w = bitmap.Width;
-        var h = bitmap.Height;
-        
+    /// <summary>
+    /// Copies the pixels to the memory owned by the bitmap. SKBitmap.SetPixels would only keep a pointer to the managed
+    /// array, which the GC can move or free before the bitmap is encoded (it crashed Release builds).
+    /// </summary>
+    private static void CopyPixels(byte[] bytes, SKBitmap bitmap) => Marshal.Copy(bytes, 0, bitmap.GetPixels(), bytes.Length);
+
+    private static byte[] ToBytes(RgbaColor[,] colors)
+    {
+        var w = colors.GetLength(0);
+        var h = colors.GetLength(1);
+        var stride = w * 4;
+        var bytes = new byte[stride * h];
+
         for (var x = 0; x < w; ++x)
         {
             for (var y = 0; y < h; ++y)
@@ -133,21 +150,10 @@ public static class ImagesUtility
                 bytes[0 + x * 4 + y * stride] = col.R;
                 bytes[1 + x * 4 + y * stride] = col.G;
                 bytes[2 + x * 4 + y * stride] = col.B;
-                bytes[3 + x * 4 + y * stride] = col.A; 
+                bytes[3 + x * 4 + y * stride] = col.A;
             }
         }
 
-        unsafe
-        {
-            fixed (byte* pBytes = bytes)
-            {
-                bitmap.SetPixels((IntPtr)pBytes);
-            }
-        }
-
-        var memoryStream = new MemoryStream();
-        bitmap.Encode(memoryStream, SKEncodedImageFormat.Png, 100);
-        memoryStream.Seek(0, SeekOrigin.Begin);
-        return memoryStream;
+        return bytes;
     }
 }
