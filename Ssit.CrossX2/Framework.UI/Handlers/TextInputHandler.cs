@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Windows.Input;
 using Ssit.CrossX2.Framework.Graphics;
 using Ssit.CrossX2.Framework.Graphics.Font;
 using Ssit.CrossX2.Framework.Graphics.Renderers;
@@ -50,11 +51,57 @@ public class TextInputHandler(
     private string _currentText;
     private bool _wasActiveInput;
     private float _textDisplayOffset;
+
+    private bool _isActivationPending;
+    private ICommand _pendingCommand;
     
     public override void Init()
     {
         base.Init();
         _currentText = AttachedView.Text?.ToString() ?? "";
+    }
+
+    /// <summary>
+    /// The view can be already edited when the layout moves it, so the native input has to follow it.
+    /// </summary>
+    public override void SetBounds(RectangleF rectangleF)
+    {
+        base.SetBounds(rectangleF);
+        UpdateNativePosition();
+    }
+
+    public override void Update(float dt)
+    {
+        base.Update(dt);
+
+        ActivatePending();
+        ExecutePendingCommand();
+    }
+
+    /// <summary>
+    /// Not at once when the view gets the focus, because a new page focuses it while it is still loading.
+    /// </summary>
+    private void ActivatePending()
+    {
+        if (!_isActivationPending) return;
+
+        _isActivationPending = false;
+        Activate();
+    }
+
+    /// <summary>
+    /// Not at once when the editing finishes, but after the input of the frame is processed. Otherwise the same key could also press
+    /// a button of the page the command goes to.
+    /// </summary>
+    private void ExecutePendingCommand()
+    {
+        var command = _pendingCommand;
+        _pendingCommand = null;
+
+        if (command?.CanExecute(null) ?? false)
+        {
+            command.Execute(null);
+        }
     }
 
     public bool OnUiButton(UiButton button, IInputContext context)
@@ -63,7 +110,7 @@ public class TextInputHandler(
         {
             if (button is UiButton.Back or UiButton.MenuOrBack)
             {
-                Deactivate();
+                Cancel();
                 return true;
             }
 
@@ -199,6 +246,34 @@ public class TextInputHandler(
         return new RectangleF(topLeft, bottomRight - topLeft);
     }
 
+    private void Accept() => Finish(AttachedView.AcceptCommand);
+
+    private void Cancel() => Finish(AttachedView.CancelCommand);
+
+    private void AcceptOrCancelOutside()
+    {
+        if (AttachedView.UpdateMode is TextUpdateMode.Live or TextUpdateMode.Unfocus)
+        {
+            Accept();
+        }
+        else
+        {
+            Cancel();
+        }
+    }
+
+    /// <summary>
+    /// Stops the editing. Only the first call counts, because closing the native input can call it again.
+    /// </summary>
+    private void Finish(ICommand command)
+    {
+        if (!_isActiveInput) return;
+
+        _isActiveInput = false;
+        _pendingCommand = command;
+        Deactivate();
+    }
+
     private void Deactivate()
     {
         var cti = _currentTextInput;
@@ -223,12 +298,15 @@ public class TextInputHandler(
     {
         Focused = true;
         AttachedView.FocusConsumer?.SetValue(true);
+        _isActivationPending = AttachedView.ActivateOnFocus && Enabled;
     }
 
     public bool ResetFocus()
     {
         Focused = false;
         AttachedView.FocusConsumer?.SetValue(false);
+        _isActivationPending = false;
+        Cancel();
         Deactivate();
         return true;
     }
@@ -360,7 +438,7 @@ public class TextInputHandler(
 
         if (pointers.Any(o => o.State == ButtonState.JustPressed))
         {
-            Deactivate();
+            AcceptOrCancelOutside();
         }
         return false;
     }
@@ -588,7 +666,7 @@ public class TextInputHandler(
         return AttachedView.AllowedCharacters is { } allowed ? string.Concat(text.Where(allowed.Contains)) : text;
     }
 
-    public void OnTextInputClosed() => Deactivate();
+    public void OnTextInputClosed() => Cancel();
     
     public bool OnKey(Key key)
     {
@@ -598,7 +676,7 @@ public class TextInputHandler(
                 if (_isActiveInput)
                 {
                     AttachedView.Text?.SetText(_currentText);
-                    Deactivate();
+                    Accept();
                     return true;
                 }
                 break;
@@ -606,7 +684,7 @@ public class TextInputHandler(
             case Key.Escape:
                 if (_isActiveInput)
                 {
-                    Deactivate();
+                    Cancel();
                     return true;
                 }
                 break;

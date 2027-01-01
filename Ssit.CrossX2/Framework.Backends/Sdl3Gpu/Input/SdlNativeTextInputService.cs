@@ -84,6 +84,13 @@ internal unsafe class SdlNativeTextInputService(IInternalWindowProvider windowPr
             case SDL_EventType.SDL_EVENT_KEY_DOWN:
 
                 var key = (Key)e.key.scancode;
+
+                // The key that started the editing can be still held, and its repeats must not finish it.
+                if (e.key.repeat && key is Key.Enter or Key.Escape)
+                {
+                    return true;
+                }
+
                 if (_currentConsumer.OnKey(key))
                 {
                     return true;

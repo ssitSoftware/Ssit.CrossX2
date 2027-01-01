@@ -1,3 +1,4 @@
+using System.Windows.Input;
 using Ssit.CrossX2.Framework.Input;
 using Ssit.CrossX2.Framework.UI.Parameters;
 using Ssit.CrossX2.Framework.UI.Values;
@@ -33,6 +34,22 @@ public class TextInput: View, IFocusableView
     /// Selects the whole text when the editing starts, so the first typed character replaces it.
     /// </summary>
     public bool SelectAllOnActivate { get; set; }
+
+    /// <summary>
+    /// Starts the editing as soon as the view gets the focus, without Select or a click.
+    /// </summary>
+    public bool ActivateOnFocus { get; set; }
+
+    /// <summary>
+    /// Executed on the UI thread when the editing has finished and the typed text is in <see cref="Text"/>: after Enter, and with
+    /// <see cref="TextUpdateMode.Live"/> and <see cref="TextUpdateMode.Unfocus"/> also after a click outside of the view.
+    /// </summary>
+    public ICommand AcceptCommand { get; set; }
+
+    /// <summary>
+    /// Executed on the UI thread when the editing has finished in any other way, for example with Esc or the back button.
+    /// </summary>
+    public ICommand CancelCommand { get; set; }
     
     public Thickness? Padding { get; set; }
     
