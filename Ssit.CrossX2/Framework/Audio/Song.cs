@@ -17,6 +17,11 @@ public class Song
     public string Path { get; }
 
     /// <summary>
+    /// Gets the volume of the song.
+    /// </summary>
+    public float Volume { get; } = 1;
+
+    /// <summary>
     /// Constructs a song with a specific file path.
     /// </summary>
     public Song(string path)
@@ -43,6 +48,13 @@ public class Song
         Path = path;
     }
 
+    public Song(string name, string path, float volume)
+    {
+        Name = name;
+        Path = path;
+        Volume = volume;
+    }
+
     /// <summary>
     /// Implicitly converts a tuple containing song name and path into a Song object.
     /// </summary>
@@ -56,4 +68,11 @@ public class Song
     /// <param name="path">A path of the song.</param>
     /// <returns>A Song object created from the provided path.</returns>
     public static implicit operator Song(string path) => new(path);
+    
+    /// <summary>
+    /// Implicitly converts a tuple containing song path and volume into a Song object.
+    /// </summary>
+    /// <param name="song">Song tuple</param>
+    /// <returns></returns>
+    public static implicit operator Song((string path, float volume) song) => new(System.IO.Path.GetFileNameWithoutExtension(song.path), song.path, song.volume);
 }
